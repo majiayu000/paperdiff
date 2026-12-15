@@ -219,6 +219,13 @@ BETA_PAIR = re.compile(
 def _plausible(key: Key, n: Num, text: str) -> bool:
     if re.search(r"[A-Za-z]\($", text[:n.start]):  # m(0), f(1): a function argument, not a setting
         return False
+    if key.name == "seed":
+        # A random seed is an identifier, not a positive count. Accept explicit
+        # zero (also in "seed (0)") but do not turn a signed sentinel into its magnitude.
+        if re.search(r"[-−]\s*$", text[:n.start]):
+            return False
+        if not n.pct and n.value.is_integer() and re.fullmatch(r"\s*(?:=|:|of|is|\()\s*", text[:n.start], re.I):
+            return True
     if re.search(r"\(\s*$", text[:n.start]) and re.match(r"\s*\)", text[n.end:]):  # "(2)": an equation number
         return False
     if key.kind == "int":
