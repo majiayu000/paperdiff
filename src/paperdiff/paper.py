@@ -233,6 +233,32 @@ def _plausible(key: Key, n: Num, text: str) -> bool:
     return True
 
 
+def _warmup_duration(sent: str, marker: re.Match) -> Num | None:
+    """Find the step span tied to this warmup, without stealing the next training phase."""
+    start = max(0, marker.start() - WINDOW_BEFORE)
+    before = sent[start:marker.start()]
+    previous = find_numbers(before)
+    if previous:
+        n = previous[-1]
+        gap = before[n.end:]
+        if (STEPS_AFTER.match(sent[marker.end():]) and re.fullmatch(r"[\s-]*", gap)) or re.fullmatch(
+            r"[\s-]+(?:step|iteration|update)[\s-]+", gap, re.I
+        ):
+            if not n.pct and n.value.is_integer():
+                return Num(n.value, start + n.start, start + n.end, n.raw)
+
+    start = marker.end()
+    window = sent[start:start + WINDOW_AFTER]
+    for n in find_numbers(window):
+        if not STEPS_AFTER.match(window[n.end:]) or n.pct or not n.value.is_integer():
+            continue
+        if re.search(r"\b(?:then|before|followed by|out of|(?:and|we) train)\b|%\s+of\b",
+                     window[:n.start], re.I):
+            break
+        return Num(n.value, start + n.start, start + n.end, n.raw)
+    return None
+
+
 def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str) -> list[Claim]:
     claims: list[Claim] = []
     context = re.sub(r"\s+", " ", sent).strip()
@@ -247,6 +273,12 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
             value, raw_v = num_or_str, raw or num_or_str
         claims.append(Claim(key, value, raw_v, ln.loc, ln.file, ln.line, section, context, "text",
                             values=values or [value]))
+
+    warmups = {}
+    for marker in re.finditer(KEYS_BY_NAME["warmup_steps"].phrase, sent, re.I):
+        if (duration := _warmup_duration(sent, marker)) is not None:
+            warmups[duration.start] = duration
+            add("warmup_steps", duration, duration.start)
 
     beta_done = False
     for m in BETA_PAIR.finditer(sent):
@@ -288,18 +320,15 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
                     continue
                 if key.name in ("epochs", "train_steps") and COUNT_SKIP_BEFORE.search(window[:n.start]):
                     continue
-                if key.name == "train_steps" and re.search(r"warm", sent[max(0, lo - 30):m.end()], re.I):
+                if key.name == "train_steps" and lo + n.start in warmups:
                     continue
                 add(key.name, n, lo + n.start)
                 continue
+            if key.name == "warmup_steps":
+                continue  # Counted above using the original source offsets.
             window = sent[m.end():m.end() + WINDOW_AFTER]
             nums = [x for x in find_numbers(window) if not UNIT_AFTER.match(window[x.end:])
-                    and (key.name == "warmup_steps" or not DURATION_AFTER.match(window[x.end:]))]
-            if key.name == "warmup_steps":
-                nums = [x for x in nums if STEPS_AFTER.match(window[x.end:])]
-                if nums:
-                    add(key.name, nums[0], m.end() + nums[0].start)
-                continue
+                    and not DURATION_AFTER.match(window[x.end:])]
             if not nums:
                 continue
             n = nums[0]
