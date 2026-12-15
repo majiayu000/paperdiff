@@ -42,3 +42,15 @@ def test_equal_and_fmt():
     assert not equal("Adam", "AdamW")
     assert not equal(1.0, "1")
     assert fmt(128.0) == "128" and fmt(3e-4) == "0.0003"
+
+
+@pytest.mark.parametrize("raw", ["3 × 10^{−4}", "3×10^-4", "3 × 10−4", "3⋅10^{-4}", "3 · 10^{-4}"])
+def test_scientific_product_is_one_source_span(raw):
+    text = f"learning rate {raw}."
+    [n] = find_numbers(text)
+    assert n.value == pytest.approx(3e-4)
+    assert n.raw == text[n.start:n.end] == raw
+
+
+def test_dimension_is_not_a_scientific_product():
+    assert [n.value for n in find_numbers("3 × 10 images")] == [3, 10]
