@@ -150,6 +150,12 @@ def _python_settings(rel: str, src: str) -> list[Setting]:
                         (k.value for k in node.keywords if k.arg == "default"), None)
                     if default is not None:
                         add(first.value, _literal(default), "flag_default", node)
+            elif fname.startswith("DEFINE_"):
+                # absl/tf also permit all-keyword declarations, including default before name.
+                kwargs = {kw.arg: kw.value for kw in node.keywords}
+                flag, default = kwargs.get("name"), kwargs.get("default")
+                if isinstance(flag, ast.Constant) and isinstance(flag.value, str) and default is not None:
+                    add(flag.value, _literal(default), "flag_default", default)
             elif fname in OPTIMIZER_CLASSES:
                 add("optimizer", fname, "code_literal", node, key="optimizer")
                 for kw in node.keywords:
