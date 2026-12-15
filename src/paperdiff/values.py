@@ -26,7 +26,9 @@ NUM_RE = re.compile(
         |
         (?P<mant>(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+(?:\.\d+)?|\.\d+))
         (?:\s*[eE]\s*(?P<exp>[-+−]?\d+))?
-        (?:\s*(?:x|\*)\s*10\s*\^\s*\{?\s*(?P<exp2>[-+−]?\d+)\s*\}?)?
+        (?:\s*[x*×⋅·]\s*10\s*
+            (?:\^\s*\{?\s*(?P<exp2>[-+−]?\d+)\s*\}?|(?P<exp_flat>−\d+))
+        )?
     )
     (?P<suffix>\s*[kKM](?![A-Za-z]))?
     (?P<pct>\s*\\?%)?
@@ -69,8 +71,10 @@ def find_numbers(s: str, words: bool = False) -> list[Num]:
             v = float(m.group("mant").replace(",", ""))
             if m.group("exp"):
                 v *= 10.0 ** int(m.group("exp").replace("−", "-"))
-            if m.group("exp2"):
-                v *= 10.0 ** int(m.group("exp2").replace("−", "-"))
+            # Some PDF extractors flatten the superscript after a multiplier too.
+            product_exp = m.group("exp2") or m.group("exp_flat")
+            if product_exp:
+                v *= 10.0 ** int(product_exp.replace("−", "-"))
         suffix = (m.group("suffix") or "").strip()
         if suffix in ("k", "K"):
             v *= 1_000
