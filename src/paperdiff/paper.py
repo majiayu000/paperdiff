@@ -42,6 +42,9 @@ class Line:
     line: int
     text: str
     page: int | None = None
+    # Zero-based fragment and fragment count for a line with inline includes.
+    # The index reconstructs evidence only from fragments actually emitted.
+    citation_fragment: tuple[int, int] | None = None
 
     @property
     def loc(self) -> str:
@@ -131,16 +134,22 @@ def load_latex(root: Path) -> tuple[list[Line], str]:
         seen.add(path)
         rel = str(path.relative_to(root))
         for i, raw in enumerate(path.read_text(errors="replace").splitlines(), start=1):
-            text = COMMENT_RE.sub("", raw)
-            if "\\end{document}" in text:
-                out.append(Line(rel, i, text.split("\\end{document}")[0]))
+            text, end, _ = COMMENT_RE.sub("", raw).partition("\\end{document}")
+            parts = INPUT_RE.split(text)
+            if len(parts) == 1:
+                out.append(Line(rel, i, text))
+            else:
+                spans, names = parts[::2], parts[1::2]
+                includes_only = not any(span.strip() for span in spans)
+                for position, span in enumerate(spans):
+                    if span.strip() or (position == 0 and includes_only):
+                        out.append(Line(rel, i, span, citation_fragment=(position, len(spans))))
+                    if position < len(names):
+                        target = _resolve_input(root, path, names[position])
+                        if target is not None:
+                            expand(target)
+            if end:
                 raise _EndOfDocument
-            inputs = INPUT_RE.findall(text)
-            out.append(Line(rel, i, INPUT_RE.sub(" ", text)))
-            for name in inputs:
-                target = _resolve_input(root, path, name)
-                if target is not None:
-                    expand(target)
 
     try:
         expand(main)
