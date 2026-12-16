@@ -62,12 +62,22 @@ def load_spec(path: Path) -> Spec:
     targets = []
     for t in data.get("targets") or []:
         metric, tol = t.get("metric") or {}, t.get("tolerance") or {}
-        if "regex" not in metric or "paper" not in t or "value" not in t["paper"]:
+        if not isinstance(metric, dict) or "regex" not in metric or "paper" not in t or "value" not in t["paper"]:
             raise RerunError(f"{path}: target {t.get('name')!r} needs paper.value and metric.regex")
+        pick = metric.get("pick", "last")
+        if pick not in ("first", "last"):
+            raise RerunError(f"{path}: target {t.get('name')!r} metric.pick must be first or last")
+        regex = metric["regex"]
+        if not isinstance(regex, str) or not regex:
+            raise RerunError(f"{path}: target {t.get('name')!r} metric.regex must be a non-empty string")
+        try:
+            re.compile(regex)
+        except (re.error, OverflowError) as exc:
+            raise RerunError(f"{path}: target {t.get('name')!r} invalid metric.regex: {exc}") from exc
         targets.append(Target(
             name=str(t.get("name", "target")), paper_value=float(t["paper"]["value"]),
-            paper_source=str(t["paper"].get("source", "")), regex=metric["regex"], file=metric.get("file"),
-            pick=metric.get("pick", "last"), rel_tol=tol.get("rel"), abs_tol=tol.get("abs"),
+            paper_source=str(t["paper"].get("source", "")), regex=regex, file=metric.get("file"),
+            pick=pick, rel_tol=tol.get("rel"), abs_tol=tol.get("abs"),
         ))
     if not targets:
         raise RerunError(f"{path}: at least one target is required")
@@ -128,7 +138,9 @@ def run(spec: Spec, out_dir: Path, allow_run: bool) -> dict:
         measured = float(raw)
         rel = abs(measured - t.paper_value) / abs(t.paper_value) if t.paper_value else None
         verdict = "reproduced" if _within(measured, t) else "differs"
-        if status == "timeout":
+        if status == "failed":
+            verdict = "failed"
+        elif status == "timeout":
             verdict += " (partial: time budget hit)"
         results.append({"name": t.name, "paper": t.paper_value, "paper_source": t.paper_source,
                         "measured": measured, "rel_diff": rel, "verdict": verdict,
