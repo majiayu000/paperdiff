@@ -160,18 +160,18 @@ def _python_settings(rel: str, src: str) -> list[Setting]:
                 add("optimizer", fname, "code_literal", node, key="optimizer")
                 for kw in node.keywords:
                     if kw.arg in OPTIMIZER_KWARGS:
-                        add(kw.arg, _literal(kw.value), "code_literal", node, key=OPTIMIZER_KWARGS[kw.arg])
-                    elif kw.arg == "betas":
+                        add(kw.arg, _literal(kw.value), "code_literal", kw.value, key=OPTIMIZER_KWARGS[kw.arg])
+                    elif kw.arg == "betas" and isinstance(kw.value, (ast.Tuple, ast.List)):
                         betas = _literal(kw.value)
                         if isinstance(betas, (tuple, list)) and len(betas) == 2:
-                            add("betas[0]", betas[0], "code_literal", node, key="adam_beta1")
-                            add("betas[1]", betas[1], "code_literal", node, key="adam_beta2")
+                            add("betas[0]", betas[0], "code_literal", kw.value.elts[0], key="adam_beta1")
+                            add("betas[1]", betas[1], "code_literal", kw.value.elts[1], key="adam_beta2")
             elif fname in SEED_CALLS and node.args:
-                add(fname, _literal(node.args[0]), "code_literal", node, key="seed")
+                add(fname, _literal(node.args[0]), "code_literal", node.args[0], key="seed")
             else:
                 for kw in node.keywords:
                     if kw.arg:
-                        add(kw.arg, _literal(kw.value), "code_literal", node)
+                        add(kw.arg, _literal(kw.value), "code_literal", kw.value)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             args = node.args
             pos = args.posonlyargs + args.args
@@ -244,6 +244,7 @@ def _json_settings(rel: str, src: str) -> list[Setting]:
 # ---------------------------------------------------------------- commands (README, shell scripts)
 
 
+MD_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 SHELL_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(\S+)\s*$")
 
 
@@ -251,16 +252,23 @@ def _command_lines(rel: str, src: str) -> list[tuple[int, str]]:
     """(first line number, logical command) for each launcher command, joining backslash continuations."""
     is_md = rel.lower().endswith(".md")
     out: list[tuple[int, str]] = []
-    in_code = not is_md
+    fence = ""
     buf, start = "", 0
     for i, raw in enumerate(src.splitlines(), start=1):
         line = raw.rstrip()
-        if is_md and line.lstrip().startswith("```"):
-            in_code = not in_code
-            buf = ""
-            continue
-        if not in_code and not (is_md and raw.startswith("    ")):
-            continue
+        if is_md:
+            if m := MD_FENCE.match(line):
+                marker, info = m.groups()
+                if not fence and (marker[0] == "~" or "`" not in info):
+                    fence = marker
+                    buf = ""
+                    continue
+                if fence and marker.startswith(fence) and not info:
+                    fence = ""
+                    buf = ""
+                    continue
+            if not fence and not raw.startswith("    "):
+                continue
         if not buf:
             start = i
         cont = line.endswith("\\")
