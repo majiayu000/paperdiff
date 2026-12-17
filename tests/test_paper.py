@@ -97,3 +97,20 @@ def test_sweeps_and_flattened_pdf_exponents():
     lr = next(c for c in claims if c.key == "learning_rate" and c.line == 1)
     assert lr.values == [0.0001, 0.00025, 0.0005, 0.001]
     assert [c.value for c in claims if c.key == "weight_decay"] == [1e-05]
+
+
+def test_appendix_boundary_keeps_preceding_claim_in_main_section(tmp_path):
+    (tmp_path / "main.tex").write_text(r"""\documentclass{article}
+\begin{document}
+\section{Setup}
+We use a batch size of 32.
+\appendix
+\section{Additional settings}
+We use a batch size of 64.
+\end{document}
+""")
+    claims = by_key(load_paper("latex", tmp_path, "toy").claims, "batch_size")
+    assert [(c.value, c.loc, c.section) for c in claims] == [
+        (32, "main.tex:4", "Setup"),
+        (64, "main.tex:7", "Appendix: Additional settings"),
+    ]

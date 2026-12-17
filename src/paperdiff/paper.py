@@ -520,6 +520,7 @@ def extract(lines: list[Line]) -> list[Claim]:
                 table = None
             continue
         if "\\appendix" in text:
+            flush_para()
             in_appendix = True
         m = SECTION_RE.search(text)
         if m:
