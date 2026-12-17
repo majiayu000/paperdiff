@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections import Counter
+from pathlib import Path
+from urllib.parse import quote
 
 from . import __version__
 from .align import CATEGORIES, Finding
-from .code import Setting
 from .fetch import RepoSource
 from .paper import Paper
 from .values import equal, fmt
@@ -31,10 +33,14 @@ TITLES = {
 }
 
 
-def _permalink(repo: RepoSource, s: Setting) -> str:
+def _permalink(repo: RepoSource, loc: str) -> str:
     if repo.url and repo.commit and repo.url.startswith("https://github.com/"):
-        return f"[{s.loc}]({repo.url}/blob/{repo.commit}/{s.file}#L{s.line})"
-    return f"`{s.loc}`"
+        file, _, line = loc.rpartition(":")
+        # Quote just the path; keep the line fragment and readable citation separate.
+        path = quote(Path(file).as_posix(), safe="/")
+        label = re.sub(r"([\\\[\]|`])", r"\\\1", loc)
+        return f"[{label}]({repo.url}/blob/{repo.commit}/{path}#L{line})"
+    return f"`{loc}`"
 
 
 def _esc(s: str) -> str:
@@ -75,10 +81,7 @@ def _llm_markdown(repo: RepoSource, llm: dict) -> list[str]:
         out.append(f"- Stopped early: {st['stopped']}")
     out.append("")
     for i, f in enumerate(llm["findings"], 1):
-        code_loc = f["code"]["loc"]
-        file, _, line = code_loc.rpartition(":")
-        link = (f"[{code_loc}]({repo.url}/blob/{repo.commit}/{file}#L{line})"
-                if repo.url and repo.commit and repo.url.startswith("https://github.com/") else f"`{code_loc}`")
+        link = _permalink(repo, f["code"]["loc"])
         out += [f"### L{i}. {_esc(f['summary'])}", "",
                 f"- **Paper** `{f['paper']['loc']}`: \"{_esc(f['paper']['quote'])}\"",
                 f"- **Code** {link}: `{_esc(f['code']['quote'])}`",
@@ -117,7 +120,7 @@ def to_markdown(paper: Paper, repo: RepoSource, findings: list[Finding], generat
                 c = f.candidates[0] if f.candidates else None
                 match = next((s for s in f.candidates if equal(s.value, f.claim.value)), c)
                 out.append(f"| {f.key} | {_esc(f.claim.raw)} | `{f.claim.loc}` | {fmt(match.value)} "
-                           f"({match.source}) | {_permalink(repo, match)} |")
+                           f"({match.source}) | {_permalink(repo, match.loc)} |")
             out.append("")
             continue
         for i, f in enumerate(items, 1):
@@ -133,7 +136,7 @@ def to_markdown(paper: Paper, repo: RepoSource, findings: list[Finding], generat
                 out.append(f"- **Code** (highest precedence first; likely effective: "
                            f"{', '.join(fmt(v) for v in f.effective)}):")
                 for s in f.candidates[:MAX_CANDIDATES]:
-                    out.append(f"  - {fmt(s.value)} — {s.source} `{s.name}` at {_permalink(repo, s)}: "
+                    out.append(f"  - {fmt(s.value)} — {s.source} `{s.name}` at {_permalink(repo, s.loc)}: "
                                f"`{_esc(s.text)}`")
                 if len(f.candidates) > MAX_CANDIDATES:
                     out.append(f"  - … {len(f.candidates) - MAX_CANDIDATES} more in report.json")

@@ -130,5 +130,7 @@ def fmt(v: object) -> str:
     if isinstance(v, float):
         if v == int(v) and abs(v) < 1e15:
             return str(int(v))
-        return f"{v:g}"
+        compact = f"{v:g}"
+        # Keep familiar spellings when exact; never round distinct values to the same label.
+        return compact if float(compact) == v else repr(v)
     return str(v)
