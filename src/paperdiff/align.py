@@ -85,16 +85,19 @@ def _scope_units(claim: Claim, units: dict[str, bool], cand_units: set[str] | No
     return allowed, used
 
 
-def _scope(claim: Claim, cands: list[Setting], units: dict[str, bool], owned: set[str],
+_Candidate = tuple[Setting, str]  # setting and its normalized scope unit
+
+
+def _scope(claim: Claim, cands: list[_Candidate], units: dict[str, bool], owned: set[str],
            stop: set[str]) -> tuple[list[Setting], str | None]:
-    allowed, used = _scope_units(claim, units, {_unit(c) for c in cands}, stop)
+    allowed, used = _scope_units(claim, units, {u for _, u in cands}, stop)
     if used:
-        return [c for c in cands if _unit(c) in allowed], " > ".join(used)
+        return [c for c, u in cands if u in allowed], " > ".join(used)
     # No section title points at a file: prefer files that no other section claims.
-    unowned = [c for c in cands if _unit(c) not in owned]
-    if unowned and len(unowned) < len(cands):
-        return unowned, UNOWNED
-    return cands, None
+    unowned = [c for c, u in cands if u not in owned]
+    if unowned:
+        return unowned, UNOWNED if len(unowned) < len(cands) else None
+    return [c for c, _ in cands], None
 
 
 def _top(cands: list[Setting]) -> tuple[list[Setting], list[object]]:
@@ -109,21 +112,33 @@ def _top(cands: list[Setting]) -> tuple[list[Setting], list[object]]:
     return cands, distinct
 
 
-def _units(settings: list[Setting]) -> dict[str, bool]:
+def _index(settings: list[Setting]) -> tuple[dict[str, bool], dict[str, list[_Candidate]]]:
+    """Index once per comparison, preserving input order for equal-priority settings."""
+    by_key: dict[str, list[_Candidate]] = {}
     units: dict[str, bool] = {}
     for s in settings:
         code = s.file.endswith(".py") or bool(s.target and s.target.endswith(".py"))
-        units[_unit(s)] = units.get(_unit(s), False) or code
-    return units
+        unit = _unit(s)
+        units[unit] = units.get(unit, False) or code
+        by_key.setdefault(s.key, []).append((s, unit))
+    return units, by_key
 
 
 def classify(claim: Claim, settings: list[Setting], units: dict[str, bool] | None = None,
              owned: set[str] | None = None, stop: set[str] = SCOPE_STOPWORDS) -> Finding:
-    units = units if units is not None else _units(settings)
-    cands = [s for s in settings if s.key == claim.key]
-    if not cands:
+    if units is None:
+        units, by_key = _index(settings)
+        pairs = by_key.get(claim.key, [])
+    else:
+        pairs = [(s, _unit(s)) for s in settings if s.key == claim.key]
+    return _classify(claim, pairs, units, owned or set(), stop)
+
+
+def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], owned: set[str],
+              stop: set[str]) -> Finding:
+    if not pairs:
         return Finding("missing_in_code", claim.key, claim, note="no setting with this name found in the code")
-    cands, scope = _scope(claim, cands, units, owned or set(), stop)
+    cands, scope = _scope(claim, pairs, units, owned, stop)
     if not cands:
         return Finding("missing_in_code", claim.key, claim, scope=scope,
                        note="not set in the files this section points to")
@@ -168,7 +183,7 @@ CORE_GROUPS = [("learning_rate",), ("batch_size",), ("epochs", "train_steps"), (
 
 
 def align(paper: Paper, settings: list[Setting]) -> list[Finding]:
-    units = _units(settings)
+    units, by_key = _index(settings)
     # The method's own name ("LoRA: ...") shows up in most paths and says nothing about which script.
     name = paper.title.split(":", 1)[0] if ":" in paper.title else ""
     stop = SCOPE_STOPWORDS | set(_tokens(name))
@@ -177,13 +192,13 @@ def align(paper: Paper, settings: list[Setting]) -> list[Finding]:
         allowed, used = _scope_units(c, units, stop=stop)
         if used:
             owned |= allowed
-    findings = [classify(c, settings, units, owned, stop) for c in paper.claims]
+    findings = [_classify(c, by_key.get(c.key, []), units, owned, stop) for c in paper.claims]
     claimed = {c.key for c in paper.claims}
     for group in CORE_GROUPS:
         if any(k in claimed or mentions(paper, k) for k in group):
             continue
         for k in group:
-            cands, effective = _top([s for s in settings if s.key == k])
+            cands, effective = _top([s for s, _ in by_key.get(k, [])])
             if cands:
                 findings.append(Finding("missing_in_paper", k, None, cands, effective,
                                         note="the code sets this but the paper never mentions it"))

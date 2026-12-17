@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.parse import quote
 
@@ -91,7 +91,9 @@ def _llm_markdown(repo: RepoSource, llm: dict) -> list[str]:
 
 def to_markdown(paper: Paper, repo: RepoSource, findings: list[Finding], generated: str,
                 excludes: list[str] | None = None, llm: dict | None = None) -> str:
-    counts = Counter(f.category for f in findings)
+    groups: dict[str, list[Finding]] = defaultdict(list)
+    for finding in findings:
+        groups[finding.category].append(finding)
     out = [f"# paperdiff report: {paper.label}", ""]
     out.append(f"- Paper: {paper.label} ({'LaTeX source' if paper.kind == 'latex' else 'PDF'}"
                + (f", main file `{paper.main_file}`" if paper.main_file else "") + ")")
@@ -106,11 +108,11 @@ def to_markdown(paper: Paper, repo: RepoSource, findings: list[Finding], generat
         out.append("- Note: the paper was read from PDF; table extraction from PDF is unreliable.")
     out += ["", "| Category | Count |", "|---|---|"]
     for c in CATEGORIES:
-        out.append(f"| {c} | {counts.get(c, 0)} |")
+        out.append(f"| {c} | {len(groups[c])} |")
     out += ["", f"> {DISCLAIMER}", ""]
 
     for cat in CATEGORIES:
-        items = [f for f in findings if f.category == cat]
+        items = groups[cat]
         if not items:
             continue
         out += [f"## {TITLES[cat]} ({len(items)})", ""]
