@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import ast
 import fnmatch
-import warnings
+import io
 import json
 import re
 import shlex
+import warnings
+from codecs import BOM_UTF8
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -347,7 +349,16 @@ def extract_repo(root: Path, excludes: list[str] | None = None) -> list[Setting]
             continue  # other notes (issue logs, changelogs) are not instructions for running the code
         if path.stat().st_size > MAX_FILE_BYTES:
             continue
-        src = path.read_text(errors="replace")
+        if suffix in (".py", ".json"):
+            # Select UTF-8 only for a signed file. Otherwise keep the same
+            # default text decoder and newline handling as Path.read_text.
+            with path.open("rb") as raw:
+                encoding = "utf-8-sig" if raw.read(len(BOM_UTF8)) == BOM_UTF8 else None
+                raw.seek(0)
+                with io.TextIOWrapper(raw, encoding=io.text_encoding(encoding), errors="replace") as stream:
+                    src = stream.read()
+        else:
+            src = path.read_text(errors="replace")
         r = str(rel)
         if suffix == ".py":
             settings.extend(_python_settings(r, src))
