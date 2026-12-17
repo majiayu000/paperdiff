@@ -422,9 +422,11 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
     for row in re.split(r"\\\\", text):
         cells, cpos = [], pos
         for cell in re.split(r"(?<!\\)&", row):
+            # A continued cell may start several physical lines after its delimiter.
+            content_pos = cpos + len(cell) - len(cell.lstrip())
             span = MULTICOL_RE.search(cell)
             for _ in range(int(span.group(1)) if span else 1):
-                cells.append((cpos, cell, _strip_cell(cell)))
+                cells.append((content_pos, cell, _strip_cell(cell)))
             cpos += len(cell) + 1
         rows.append(cells)
         pos += len(row) + 2
