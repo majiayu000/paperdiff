@@ -24,7 +24,7 @@ NUM_RE = re.compile(
         |
         10\s*(?P<exp4>−\d+)  # PDF text flattens a superscript: 10⁻⁵ comes out as "10−5" (U+2212)
         |
-        (?P<mant>(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+(?:\.\d+)?|\.\d+))
+        (?P<mant>(?:\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+))
         (?:\s*[eE]\s*(?P<exp>[-+−]?\d+))?
         (?:\s*[x*×⋅·]\s*10\s*
             (?:\^\s*\{?\s*(?P<exp2>[-+−]?\d+)\s*\}?|(?P<exp_flat>−\d+))

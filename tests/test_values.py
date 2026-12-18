@@ -54,3 +54,15 @@ def test_scientific_product_is_one_source_span(raw):
 
 def test_dimension_is_not_a_scientific_product():
     assert [n.value for n in find_numbers("3 × 10 images")] == [3, 10]
+
+
+@pytest.mark.parametrize("raw, expected", [("1,234.5", 1234.5), ("1,234.5e-3", 1.2345), ("12,345,678.25", 12345678.25)])
+def test_decimal_with_grouped_integer_is_one_number(raw, expected):
+    [number] = find_numbers(f"({raw})")
+    assert (number.raw, number.start, number.end) == (raw, 1, len(raw) + 1)
+    assert number.value == pytest.approx(expected)
+    assert parse_scalar(raw) == pytest.approx(expected)
+
+
+def test_grouped_decimal_keeps_plain_decimal_and_comma_list_semantics():
+    assert [number.value for number in find_numbers("0.25, 1,000, 2.125")] == [0.25, 1000, 2.125]

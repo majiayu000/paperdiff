@@ -97,3 +97,12 @@ def test_sweeps_and_flattened_pdf_exponents():
     lr = next(c for c in claims if c.key == "learning_rate" and c.line == 1)
     assert lr.values == [0.0001, 0.00025, 0.0005, 0.001]
     assert [c.value for c in claims if c.key == "weight_decay"] == [1e-05]
+
+
+def test_grouped_decimal_claim_is_not_truncated():
+    from paperdiff.paper import Line
+
+    claims = extract([Line("x.tex", 1, "The learning rate is 1,234.5e-6.")])
+    [claim] = [claim for claim in claims if claim.key == "learning_rate"]
+    assert claim.value == 0.0012345
+    assert claim.loc == "x.tex:1"
