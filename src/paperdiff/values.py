@@ -107,8 +107,9 @@ def parse_scalar(raw: object) -> float | str | bool | None:
         return float(s_num)
     except ValueError:
         pass
-    nums = find_numbers(clean_latex(s))
-    if len(nums) == 1 and nums[0].start == 0 and nums[0].end == len(clean_latex(s)):
+    cleaned = clean_latex(s)
+    nums = find_numbers(cleaned)
+    if len(nums) == 1 and nums[0].start == 0 and nums[0].end == len(cleaned):
         return nums[0].value
     return s
 
