@@ -284,14 +284,17 @@ def _command_lines(rel: str, src: str) -> list[tuple[int, str]]:
 
 def _command_settings(rel: str, src: str) -> list[Setting]:
     variables: dict[str, str] = {}
-    if not rel.lower().endswith(".md"):
-        for raw in src.splitlines():
-            m = SHELL_ASSIGN.match(raw)
-            if m:
-                variables[m.group(1)] = m.group(2).strip("'\"")
     lines = src.splitlines()
+    shell_lines = iter(enumerate(lines, 1)) if not rel.lower().endswith(".md") else iter(())
+    pending = next(shell_lines, None)
     out: list[Setting] = []
     for ln, cmd in _command_lines(rel, src):
+        # Resolve simple bindings seen before this command, not later assignments.
+        while pending is not None and pending[0] < ln:
+            m = SHELL_ASSIGN.match(pending[1])
+            if m:
+                variables[m.group(1)] = m.group(2).strip("'\"")
+            pending = next(shell_lines, None)
         try:
             tokens = shlex.split(cmd, comments=True)
         except ValueError:
