@@ -6,6 +6,7 @@ import ast
 import fnmatch
 import io
 import json
+import math
 import re
 import shlex
 import warnings
@@ -72,7 +73,7 @@ def _mapped(name: str, value: object) -> tuple[str, float | str | bool | None] |
     leaf = name.strip("-").rsplit(".", 1)[-1].replace("-", "_").lower()
     if isinstance(v, float) and leaf in key.code_transforms:
         v = key.code_transforms[leaf](v)
-    if key.kind in ("int", "float") and not isinstance(v, float):
+    if key.kind in ("int", "float") and (not isinstance(v, float) or not math.isfinite(v)):
         return None
     if key.kind == "str" and not isinstance(v, str):
         return None
