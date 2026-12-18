@@ -179,9 +179,12 @@ def resolve_repo(spec: str) -> RepoSource:
     if p.is_dir():
         try:
             commit = _git(["rev-parse", "HEAD"], cwd=p)
+        except FetchError:
+            return RepoSource(p, None, None)
+        try:
             url = _git(["config", "--get", "remote.origin.url"], cwd=p) or None
         except FetchError:
-            commit, url = None, None
+            url = None
         return RepoSource(p, _normalize_github(url) if url else None, commit)
     if not re.match(r"^(https?://|git@)", spec):
         raise FetchError(f"not a local directory or git URL: {spec}")
