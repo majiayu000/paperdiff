@@ -10,6 +10,7 @@ import re
 import shlex
 import warnings
 from codecs import BOM_UTF8
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -336,10 +337,17 @@ def _skipped(rel: Path, excludes: list[str]) -> bool:
     return any(fnmatch.fnmatch(str(rel), pat) for pat in excludes)
 
 
+def _repo_files(root: Path) -> Iterator[Path]:
+    for folder, dirs, files in root.walk():
+        # Prune before descent rather than traversing ignored dependency trees.
+        dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
+        yield from (folder / name for name in files)
+
+
 def extract_repo(root: Path, excludes: list[str] | None = None) -> list[Setting]:
     excludes = excludes or []
     settings: list[Setting] = []
-    for path in sorted(root.rglob("*")):
+    for path in sorted(_repo_files(root)):
         if not path.is_file() or path.is_symlink():
             continue
         rel = path.relative_to(root)
