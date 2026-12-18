@@ -197,8 +197,10 @@ def _python_settings(rel: str, src: str) -> list[Setting]:
 
 
 def _yaml_settings(rel: str, src: str) -> list[Setting]:
+    # Compose nodes rather than constructing values so each effective scalar
+    # still points to its original declaration (even through an alias).
     try:
-        docs = list(yaml.compose_all(src, Loader=yaml.SafeLoader))
+        loader = yaml.SafeLoader(src)
     except yaml.YAMLError:
         return []
     lines = src.splitlines()
@@ -206,18 +208,28 @@ def _yaml_settings(rel: str, src: str) -> list[Setting]:
 
     def walk(node: yaml.Node, path: str) -> None:
         if isinstance(node, yaml.MappingNode):
-            for k, v in node.value:
-                if isinstance(k, yaml.ScalarNode):
-                    walk(v, f"{path}.{k.value}" if path else str(k.value))
+            loader.flatten_mapping(node)
+            # PyYAML flattens inherited entries first, leaving the winner
+            # last for each key. Resolve the whole key before walking so a
+            # local nested mapping replaces, rather than extends, an inherited one.
+            effective = {k.value: v for k, v in node.value if isinstance(k, yaml.ScalarNode)}
+            for key, value in effective.items():
+                walk(value, f"{path}.{key}" if path else key)
         elif isinstance(node, yaml.ScalarNode) and path:
             mapped = _mapped(path, node.value)
             if mapped:
                 ln = node.start_mark.line + 1
                 out.append(Setting(mapped[0], path, mapped[1], "config", rel, ln, lines[ln - 1].strip()[:200]))
 
-    for doc in docs:
-        if doc is not None:
-            walk(doc, "")
+    try:
+        while loader.check_node():
+            doc = loader.get_node()
+            if doc is not None:
+                walk(doc, "")
+    except yaml.YAMLError:
+        return []
+    finally:
+        loader.dispose()
     return out
 
 
