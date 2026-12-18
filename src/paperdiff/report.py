@@ -33,14 +33,14 @@ TITLES = {
 }
 
 
-def _permalink(repo: RepoSource, loc: str) -> str:
+def _permalink(repo: RepoSource, loc: str, *, table_cell: bool = False) -> str:
     if repo.url and repo.commit and repo.url.startswith("https://github.com/"):
         file, _, line = loc.rpartition(":")
         # Quote just the path; keep the line fragment and readable citation separate.
         path = quote(Path(file).as_posix(), safe="/")
         label = re.sub(r"([\\\[\]|`])", r"\\\1", loc)
         return f"[{label}]({repo.url}/blob/{repo.commit}/{path}#L{line})"
-    return f"`{loc}`"
+    return f"`{_esc(loc) if table_cell else loc}`"
 
 
 def _esc(s: str) -> str:
@@ -121,8 +121,8 @@ def to_markdown(paper: Paper, repo: RepoSource, findings: list[Finding], generat
             for f in items:
                 c = f.candidates[0] if f.candidates else None
                 match = next((s for s in f.candidates if equal(s.value, f.claim.value)), c)
-                out.append(f"| {f.key} | {_esc(f.claim.raw)} | `{f.claim.loc}` | {fmt(match.value)} "
-                           f"({match.source}) | {_permalink(repo, match.loc)} |")
+                out.append(f"| {f.key} | {_esc(f.claim.raw)} | `{_esc(f.claim.loc)}` | {fmt(match.value)} "
+                           f"({match.source}) | {_permalink(repo, match.loc, table_cell=True)} |")
             out.append("")
             continue
         for i, f in enumerate(items, 1):

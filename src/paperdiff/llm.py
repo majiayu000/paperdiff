@@ -303,8 +303,11 @@ class Session:
 # ---------------------------------------------------------------- validation
 
 
-def _window(index: dict[str, list[str]], loc: str, radius: int = 2) -> str | None:
-    """Text of the cited line and its neighbours, or None if the location does not exist."""
+CitationLine = str | tuple[str, ...] | None
+
+
+def _window(index: dict[str, list[CitationLine]], loc: str, radius: int = 2) -> list[str] | None:
+    """Contiguous text near a citation, or None for an unknown location."""
     m = re.match(r"^(.*?):(?:p(\d+):L)?(\d+)$", loc.strip())
     if not m:
         return None
@@ -313,7 +316,18 @@ def _window(index: dict[str, list[str]], loc: str, radius: int = 2) -> str | Non
     lines = index.get(key)
     if lines is None or not 1 <= line <= len(lines) or lines[line - 1] is None:
         return None
-    return " ".join(t for t in lines[max(0, line - 1 - radius): line + radius] if t)
+    # Include directives separate source text even when surrounding fragments
+    # share a file and line number. Ordinary line breaks are still whitespace.
+    spans: list[list[str]] = [[]]
+    for row in lines[max(0, line - 1 - radius): line + radius]:
+        if isinstance(row, tuple):
+            spans[-1].append(row[0])
+            spans.extend([part] for part in row[1:])
+        elif row is None:
+            spans.append([])
+        else:
+            spans[-1].append(row)
+    return [" ".join(span) for span in spans]
 
 
 def validate(item: dict, paper_index: dict, code_index: dict) -> str | None:
@@ -325,19 +339,29 @@ def validate(item: dict, paper_index: dict, code_index: dict) -> str | None:
         window = _window(index, loc)
         if window is None:
             return f"{side} location {loc} does not exist"
-        if len(_norm(quote)) < 3 or _norm(quote) not in _norm(window):
+        normalized_quote = _norm(quote)
+        if len(normalized_quote) < 3 or not any(normalized_quote in _norm(span) for span in window):
             return f"{side} quote not found at {loc}"
     return None
 
 
-def _paper_index(lines: list[Line]) -> dict[str, list[str | None]]:
-    index: dict[str, list[str | None]] = {}
+def _paper_index(lines: list[Line]) -> dict[str, list[CitationLine]]:
+    index: dict[str, list[CitationLine]] = {}
     for ln in lines:
         key = f"{ln.file}:p{ln.page}" if ln.page is not None else ln.file
         rows = index.setdefault(key, [])
         while len(rows) < ln.line:
             rows.append(None)
-        rows[ln.line - 1] = ln.text
+        if ln.citation_fragment is None:
+            rows[ln.line - 1] = ln.text
+            continue
+        position, count = ln.citation_fragment
+        previous = rows[ln.line - 1]
+        spans = list(previous) if isinstance(previous, tuple) else [""] * count
+        # A nested end-of-document may prevent later fragments from being read.
+        # Leave those slots empty, rather than allowing their quotes to validate.
+        spans[position] = ln.text
+        rows[ln.line - 1] = tuple(spans)
     return index
 
 

@@ -159,7 +159,8 @@ audited conflicts that are still reported are real. 15 of the 92 items were not 
   (row groups, `\multicolumn` spans). PDF is the fallback, with weaker table handling.
 - **Code side**: Python `ast` for argparse and absl flags, optimizer and seed calls, keyword arguments and
   module-level constants; YAML/JSON configs (hydra included) with line numbers; launch commands in README code
-  blocks and shell scripts, with simple `$VAR` substitution. Nothing is imported or executed.
+  blocks and shell scripts, with simple `$VAR` substitution. YAML merge keys respect explicit overrides, while
+  inherited values cite their original lines. Nothing is imported or executed.
 - **Alignment**: each claim is matched to the files its section or table row/column points at (MNIST section →
   `main_mnist.py`, "RoBERTa large LoRA / CoLA" → `roberta_large_cola.sh`), then values are compared with
   command > config > argparse/flag default > code default precedence.

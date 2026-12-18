@@ -114,3 +114,12 @@ We use a batch size of 64.
         (32, "main.tex:4", "Setup"),
         (64, "main.tex:7", "Appendix: Additional settings"),
     ]
+
+
+def test_grouped_decimal_claim_is_not_truncated():
+    from paperdiff.paper import Line
+
+    claims = extract([Line("x.tex", 1, "The learning rate is 1,234.5e-6.")])
+    [claim] = [claim for claim in claims if claim.key == "learning_rate"]
+    assert claim.value == 0.0012345
+    assert claim.loc == "x.tex:1"
