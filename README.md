@@ -5,10 +5,10 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](pyproject.toml)
 
 **paperdiff is a reproducibility tool for ML research: give it an arXiv paper and its GitHub repository, and it
-compares the supported settings it can extract, including hyperparameters, data splits, random seeds and training
-length, against the code's configs, argparse defaults and README commands. It lists differences it finds with the
-paper and code `file:line` side by side.** Extraction is not exhaustive. If you allow it, it then reruns one or two key numbers on your own machine under a hard time and
-GPU budget.
+compares the settings it can extract from the paper (hyperparameters, data splits, random seeds and training length)
+with the code's configs, argparse defaults and README commands. It lists the differences it finds, with the paper
+`file:line` and the code `file:line` side by side.** Extraction is not exhaustive. If you allow it, it then reruns
+one or two key numbers on your own machine under a hard time and GPU budget.
 
 > **paperdiff only reports differences. It does not judge whether a paper is correct and it never draws
 > conclusions about authors.** A difference can be a typo, a later code change, a setting defined somewhere the
@@ -48,8 +48,8 @@ paperdiff check 2305.18290 https://github.com/eric-mitchell/direct-preference-op
 ```
 
 Inputs: an arXiv ID or URL, a `.pdf`, a `.tex` file, a LaTeX directory or a source `.tar.gz`; a git URL or a local
-directory. `--exclude 'vendor/*'` skips vendored code. `--fail-on conflict` exits 1 when the tool reports a conflict;
-a clean run does not certify agreement or reproducibility. Review ambiguous and missing findings and consult the cited sources.
+directory. `--exclude 'vendor/*'` skips vendored code. `--fail-on conflict` exits 1 when the tool reports a
+conflict; a clean run does not certify agreement or reproducibility, so also review the ambiguous and missing findings.
 Output: `out/report.md` and `out/report.json`.
 
 Part of the DPO report it produces:
