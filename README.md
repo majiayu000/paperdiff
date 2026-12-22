@@ -5,9 +5,9 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](pyproject.toml)
 
 **paperdiff is a reproducibility tool for ML research: give it an arXiv paper and its GitHub repository, and it
-lists every place where the hyperparameters, data split, random seeds and training length stated in the paper differ
-from the code's configs, argparse defaults and README commands, with the paper `file:line` and the code `file:line`
-side by side.** If you allow it, it then reruns one or two key numbers on your own machine under a hard time and
+compares the supported settings it can extract, including hyperparameters, data splits, random seeds and training
+length, against the code's configs, argparse defaults and README commands. It lists differences it finds with the
+paper and code `file:line` side by side.** Extraction is not exhaustive. If you allow it, it then reruns one or two key numbers on your own machine under a hard time and
 GPU budget.
 
 > **paperdiff only reports differences. It does not judge whether a paper is correct and it never draws
@@ -25,6 +25,9 @@ Python 3.12+ and [uv](https://docs.astral.sh/uv/):
 ```bash
 uv tool install git+https://github.com/majiayu000/paperdiff
 ```
+
+This command installs from the repository's default branch. For repeatable CI checks, pin the commit you tested
+and record it with your results; recent changes to main may not be in the latest tagged release.
 
 ## What it found in well-known papers
 
@@ -45,7 +48,8 @@ paperdiff check 2305.18290 https://github.com/eric-mitchell/direct-preference-op
 ```
 
 Inputs: an arXiv ID or URL, a `.pdf`, a `.tex` file, a LaTeX directory or a source `.tar.gz`; a git URL or a local
-directory. `--exclude 'vendor/*'` skips vendored code; `--fail-on conflict` exits 1 when there is a conflict.
+directory. `--exclude 'vendor/*'` skips vendored code. `--fail-on conflict` exits 1 when the tool reports a conflict;
+a clean run does not certify agreement or reproducibility. Review ambiguous and missing findings and consult the cited sources.
 Output: `out/report.md` and `out/report.json`.
 
 Part of the DPO report it produces:
