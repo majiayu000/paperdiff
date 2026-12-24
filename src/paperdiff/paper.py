@@ -29,7 +29,13 @@ UNIT_AFTER = re.compile(r"^\s*(?:tokens|words|characters|GB|MB|hours?|days?|minu
 DURATION_AFTER = re.compile(r"^\s*(?:training |gradient |optimization )?(?:steps|iterations|updates|epochs)\b", re.I)
 STEPS_AFTER = re.compile(r"^\s*(?:training |gradient |optimization )?(?:steps|iterations|updates)\b", re.I)
 LIST_AFTER = re.compile(r"(?:\s*,\s*(?:and\s+|or\s+)?[\d.]+(?:[eE]-?\d+)?){2,}")
-RATIO_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*\\?%?\s*[:/]\s*(\d+(?:\.\d+)?)\s*\\?%?(?![\w.])")
+RATIO_PART = r"\d+(?:\.\d+)?"
+RATIO_RE = re.compile(rf"(?<![\w.]){RATIO_PART}(?:\s*\\?%?\s*[:/]\s*{RATIO_PART})+(?:\s*\\?%)?(?!\w|\.\d)")
+TRAIN_FIRST_SPLIT = re.compile(
+    r"\btrain(?:ing)?(?:\s*[/,]\s*|\s+and\s+)"
+    r"(?:(validation)|(test))(?:\s*[/,]\s*(?:and\s+)?|\s+and\s+)"
+    r"(?(1)test|validation)\s+split\b", re.I,
+)
 WORD_NUMBER_KEYS = {"num_layers", "num_heads", "num_gpus", "epochs"}
 COUNT_SKIP_BEFORE = re.compile(r"\b(?:every|each|per|after|last|within|of the)\s*$", re.I)
 WINDOW_AFTER = 80
@@ -268,6 +274,43 @@ def _warmup_duration(sent: str, marker: re.Match) -> Num | None:
     return None
 
 
+def _training_ratios(sent: str) -> list[Num]:
+    """Keep binary ratios and only directly associated, ordered three-way splits."""
+    labels = list(TRAIN_FIRST_SPLIT.finditer(sent))
+    ratios = []
+    for m in RATIO_RE.finditer(sent):
+        raw = m.group(0)
+        # Don't accept a partial or malformed chain of ratio components.
+        if (re.search(r"\d\s*\\?%?\s*[:/]\s*$", sent[:m.start()])
+                or sent[m.end():].lstrip().startswith((":", "/"))):
+            continue
+        if len(set(re.findall(r"[:/]", raw))) != 1:
+            continue
+        parts = [float(part) for part in re.findall(RATIO_PART, raw)]
+        if labels:
+            # A nearby, explicit three-way label must have exactly three
+            # values, before the label or connected by a short ratio phrase.
+            if len(parts) != 3 or not any(
+                (
+                    m.end() <= label.start()
+                    and re.fullmatch(r"\s*", sent[m.end():label.start()])
+                ) or (
+                    label.end() <= m.start()
+                    and re.fullmatch(r"\s*(?:ratio\s*)?(?:(?:is|of|follows)\s*|[:=]\s*)?",
+                                     sent[label.end():m.start()], re.I)
+                )
+                for label in labels
+            ):
+                continue
+        elif len(parts) != 2:
+            continue
+        total = sum(parts)
+        if total:
+            ratios.append(Num(parts[0] / total, m.start(), m.end(), raw))
+    # Several directly associated ratios in one sentence are ambiguous.
+    return [] if labels and len(ratios) > 1 else ratios
+
+
 def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str) -> list[Claim]:
     claims: list[Claim] = []
     context = re.sub(r"\s+", " ", sent).strip()
@@ -303,9 +346,8 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
         if key.name == "train_fraction":
             # "split ... with 75:25 ratio", "a 90/10 train/validation split" -> 0.75, 0.9
             if rx.search(sent):
-                for m in RATIO_RE.finditer(sent):
-                    a, b = float(m.group(1)), float(m.group(2))
-                    add(key.name, Num(a / (a + b), m.start(), m.end(), m.group(0)), m.start())
+                for ratio in _training_ratios(sent):
+                    add(key.name, ratio, ratio.start)
             continue
         if key.context and not re.search(key.context, sent):
             continue
