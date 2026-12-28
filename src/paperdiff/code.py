@@ -241,6 +241,9 @@ def _json_settings(rel: str, src: str) -> list[Setting]:
         return []
     lines = src.splitlines()
     out: list[Setting] = []
+    # The citation policy uses the first quoted leaf occurrence across the file.
+    # Reuse that lookup even across different nested paths with the same leaf.
+    leaf_lines: dict[str, int] = {}
 
     def walk(obj: object, path: str) -> None:
         if isinstance(obj, dict):
@@ -250,7 +253,9 @@ def _json_settings(rel: str, src: str) -> list[Setting]:
             mapped = _mapped(path, obj)
             if mapped:
                 leaf = path.rsplit(".", 1)[-1]
-                ln = next((i for i, t in enumerate(lines, 1) if f'"{leaf}"' in t), 1)
+                if leaf not in leaf_lines:
+                    leaf_lines[leaf] = next((i for i, t in enumerate(lines, 1) if f'"{leaf}"' in t), 1)
+                ln = leaf_lines[leaf]
                 out.append(Setting(mapped[0], path, mapped[1], "config", rel, ln, lines[ln - 1].strip()[:200]))
 
     walk(data, "")
