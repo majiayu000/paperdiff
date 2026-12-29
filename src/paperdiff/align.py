@@ -145,7 +145,6 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
     cands, effective = _top(cands)
     top_p = cands[0].priority
     in_top = any(equal(v, claim.value) for v in effective)
-    in_any = [c for c in cands if equal(c.value, claim.value)]
     multi = len(claim.values) > 1
 
     if in_top and not multi and len(effective) == 1:
@@ -157,8 +156,10 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
     if in_top and multi:
         return Finding("ambiguous", claim.key, claim, cands, effective, scope,
                        f"the paper lists several values here ({', '.join(fmt(v) for v in claim.values)})")
-    if in_any:
-        lower = in_any[0]
+    # Earlier branches already settle top-priority matches. Only the
+    # first overridden match is needed for the remaining diagnostic.
+    lower = next((c for c in cands if equal(c.value, claim.value)), None)
+    if lower is not None:
         return Finding("ambiguous", claim.key, claim, cands, effective, scope,
                        f"paper value appears only as a {lower.source} ({lower.loc}), which a {cands[0].source} "
                        f"(precedence {top_p}) likely overrides")
