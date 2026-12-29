@@ -188,7 +188,14 @@ def align(paper: Paper, settings: list[Setting]) -> list[Finding]:
     name = paper.title.split(":", 1)[0] if ":" in paper.title else ""
     stop = SCOPE_STOPWORDS | set(_tokens(name))
     owned: set[str] = set()
+    # Ownership depends only on the section and column labels, not the
+    # claim's key or value. Scan each scope once even for multi-key tables.
+    seen_scopes: set[tuple[str, str | None]] = set()
     for c in paper.claims:
+        scope = (c.section, c.column)
+        if scope in seen_scopes:
+            continue
+        seen_scopes.add(scope)
         allowed, used = _scope_units(c, units, stop=stop)
         if used:
             owned |= allowed
