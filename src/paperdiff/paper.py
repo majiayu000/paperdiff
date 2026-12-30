@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -193,12 +194,9 @@ class _Joined:
         self.text = " ".join(parts)
 
     def line_at(self, offset: int) -> Line:
-        idx = 0
-        for i, s in enumerate(self.starts):
-            if s <= offset:
-                idx = i
-            else:
-                break
+        # Starts are strictly increasing: even an empty line contributes
+        # its separator. Preserve the first-line fallback before offset zero.
+        idx = max(0, bisect_right(self.starts, offset) - 1)
         return self.lines[idx]
 
 
