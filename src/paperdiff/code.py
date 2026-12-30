@@ -146,14 +146,14 @@ def _python_settings(rel: str, src: str) -> list[Setting]:
                 longs = [o for o in opts if o.startswith("--")] or opts
                 default = next((k.value for k in node.keywords if k.arg == "default"), None)
                 if longs and default is not None:
-                    add(longs[0], _literal(default), "argparse_default", node)
+                    add(longs[0], _literal(default), "argparse_default", default)
             elif fname.startswith("DEFINE_") and node.args:
                 first = node.args[0]
                 if isinstance(first, ast.Constant) and isinstance(first.value, str):
                     default = node.args[1] if len(node.args) > 1 else next(
                         (k.value for k in node.keywords if k.arg == "default"), None)
                     if default is not None:
-                        add(first.value, _literal(default), "flag_default", node)
+                        add(first.value, _literal(default), "flag_default", default)
             elif fname.startswith("DEFINE_"):
                 # absl/tf also permit all-keyword declarations, including default before name.
                 kwargs = {kw.arg: kw.value for kw in node.keywords}
