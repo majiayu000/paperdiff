@@ -474,8 +474,12 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
             # A continued cell may start several physical lines after its delimiter.
             content_pos = cpos + len(cell) - len(cell.lstrip())
             span = MULTICOL_RE.search(cell)
-            for _ in range(int(span.group(1)) if span else 1):
-                cells.append((content_pos, cell, _strip_cell(cell)))
+            # Normalize a physical cell once; its logical columns share the text and location.
+            width = int(span.group(1)) if span else 1
+            if width:
+                entry = (content_pos, cell, _strip_cell(cell))
+                for _ in range(width):
+                    cells.append(entry)
             cpos += len(cell) + 1
         rows.append(cells)
         pos += len(row) + 2
