@@ -36,6 +36,12 @@ OPTIMIZER_KWARGS = {"lr": "learning_rate", "learning_rate": "learning_rate", "we
                     "epsilon": "adam_epsilon"}
 SEED_CALLS = {"manual_seed", "manual_seed_all", "seed", "set_seed", "seed_everything", "set_random_seed"}
 LAUNCHERS = re.compile(r"(?:^|\s|/)(?:python[\d.]*|torchrun|accelerate|deepspeed|horovodrun|mpirun|srun)\b")
+# Only a standalone executable, optionally after simple environment bindings.
+# Keep those bindings out of the argument scanner (e.g. SEED= is not --seed).
+FAIRSEQ_TRAIN = re.compile(
+    r"""(?:[A-Za-z_][A-Za-z0-9_]*=(?:[\w.,:/+-]*|'[^']*'|"[^"]*")\s+)*"""
+    r"(?P<command>(?:[\w./+-]*/)?fairseq-train)(?=\s|$)"
+)
 
 
 @dataclass
@@ -300,6 +306,13 @@ def _command_lines(rel: str, src: str) -> list[tuple[int, str]]:
         if not cont:
             if LAUNCHERS.search(buf):
                 out.append((start, buf.strip().lstrip("$ ").strip()))
+            elif "fairseq-train" in buf:
+                cmd = buf.strip()
+                if is_md and cmd.startswith("$ "):
+                    cmd = cmd[2:].lstrip()
+                # Do not attribute a second command's arguments to the launcher.
+                if (m := FAIRSEQ_TRAIN.match(cmd)) and not re.search(r"[;&|`]|\$\(", cmd):
+                    out.append((start, cmd[m.start("command"):]))
             buf = ""
     return out
 
