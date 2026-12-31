@@ -185,12 +185,12 @@ def _python_settings(rel: str, src: str) -> list[Setting]:
                 if d is not None:
                     add(a.arg, _literal(d), "code_default", d)
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
-            add(node.target.id, _literal(node.value), "code_default", node)
+            add(node.target.id, _literal(node.value), "code_default", node.value)
     # Plain `name = value` only at module or class level: inside functions these are mostly counters.
     for scope in [tree, *(n for n in tree.body if isinstance(n, ast.ClassDef))]:
         for node in scope.body:
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                add(node.targets[0].id, _literal(node.value), "code_literal", node)
+                add(node.targets[0].id, _literal(node.value), "code_literal", node.value)
     return out
 
 
