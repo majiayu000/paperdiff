@@ -133,7 +133,7 @@ def _python_settings(rel: str, src: str) -> list[Setting]:
             key, v = mapped
         else:
             v = parse_scalar(value)
-            if v is None:
+            if v is None or (isinstance(v, float) and not math.isfinite(v)):
                 return
         ln = getattr(node, "lineno", 1)
         out.append(Setting(key, name, v, source, rel, ln, lines[ln - 1].strip()[:200] if ln <= len(lines) else ""))
