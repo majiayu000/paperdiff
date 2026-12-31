@@ -38,6 +38,16 @@ TRAIN_FIRST_SPLIT = re.compile(
 )
 WORD_NUMBER_KEYS = {"num_layers", "num_heads", "num_gpus", "epochs"}
 COUNT_SKIP_BEFORE = re.compile(r"\b(?:every|each|per|after|last|within|of the)\s*$", re.I)
+# Only a complete, unconditional stop statement overrides the "after" guard.
+# A preceding learning-rate decay is a milestone, not the training endpoint.
+EPOCH_STOP = re.compile(
+    r"\s*(?:(?:an?\s+|the\s+)?(?:initial\s+)?learning\s+rate"
+    r"(?:\s+of\s+\d+(?:\.\d+)?(?:e[+-]?\d+)?)?\s+"
+    r"(?:is\s+decayed|decays)(?:\s+exponentially)?\s+after\s+\d+\s+epochs?,?\s+and\s+)?"
+    r"(?:we\s+stop(?:ped)?\s+training|training\s+(?:stops|(?:is|was)\s+stopped))"
+    r"\s+after\s+(?P<count>\d+)\s+epochs?\.?\s*",
+    re.I,
+)
 WINDOW_AFTER = 80
 WINDOW_BEFORE = 40
 
@@ -326,6 +336,18 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
         claims.append(Claim(key, value, raw_v, ln.loc, ln.file, ln.line, section, context, "text",
                             values=values or [value]))
 
+    endpoint = None
+    if "stop" in sent.lower():
+        preamble, marker, _ = sent.rpartition(r"\begin{document}")
+        stop = EPOCH_STOP.fullmatch(sent, len(preamble) + len(marker))
+        # A colon or semicolon can split off a condition from the stop clause.
+        if stop:
+            previous = offset
+            while previous and joined.text[previous - 1].isspace():
+                previous -= 1
+            if not previous or joined.text[previous - 1] == ".":
+                endpoint = stop.start("count")
+
     warmups = {}
     for marker in re.finditer(KEYS_BY_NAME["warmup_steps"].phrase, sent, re.I):
         if (duration := _warmup_duration(sent, marker)) is not None:
@@ -370,7 +392,8 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
                 if n.raw.isalpha() and not re.fullmatch(r"[\s\-]*", gap):  # "two-layer", not "one extra layer"
                     continue
                 if key.name in ("epochs", "train_steps") and COUNT_SKIP_BEFORE.search(window[:n.start]):
-                    continue
+                    if key.name != "epochs" or lo + n.start != endpoint:
+                        continue
                 if key.name == "train_steps" and lo + n.start in warmups:
                     continue
                 add(key.name, n, lo + n.start)
