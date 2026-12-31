@@ -468,6 +468,7 @@ ASSIGN_CHAIN_RE = re.compile(r"((?:\\?[A-Za-z]+(?:_\{?[A-Za-z0-9]+\}?)?\s*=\s*)+
 def _assignment_claims(cells, texts, header, group, rows_joined: _Joined, section: str) -> list[Claim]:
     """Settings written as assignments inside a cell, e.g. `$r_q=r_v=8$` or `lr=1e-4, bs=32`."""
     claims: list[Claim] = []
+    context = None
     for j, (cpos, raw, _) in enumerate(cells):
         cell = clean_latex(raw)
         for m in ASSIGN_CHAIN_RE.finditer(cell):
@@ -480,8 +481,11 @@ def _assignment_claims(cells, texts, header, group, rows_joined: _Joined, sectio
             col = " / ".join(x for x in (group, col) if x) or None
             ln = rows_joined.line_at(cpos)
             for key in sorted((k for k in keys.values() if k.kind != "str"), key=lambda k: k.name):
+                # Every claim in this row cites the same immutable text.
+                if context is None:
+                    context = " | ".join(t for t in texts if t)
                 claims.append(Claim(key.name, nums[0].value, m.group(0) + nums[0].raw, ln.loc, ln.file, ln.line,
-                                    section, " | ".join(t for t in texts if t), "table", column=col,
+                                    section, context, "table", column=col,
                                     values=[nums[0].value]))
     return claims
 
@@ -525,6 +529,7 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
         if idx == 1 and texts[0]:
             group = texts[0]
         row_group = group if idx == 1 else ""
+        context = None
         for j in range(idx + 1, len(cells)):
             cpos, _, cell = cells[j]
             if not cell:
@@ -532,16 +537,19 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
             col = header[j] if header and j < len(header) and header[j] else None
             col = " / ".join(x for x in (row_group, col) if x) or None
             ln = rows_joined.line_at(cpos)
-            context = " | ".join(t for t in texts if t)
             if key.kind == "str":
                 vals = [mm.group(0) for mm in re.finditer(key.phrase, cell)]
                 if vals:
+                    if context is None:
+                        context = " | ".join(t for t in texts if t)
                     claims.append(Claim(key.name, vals[0], cell, ln.loc, ln.file, ln.line, section,
                                         context, "table", values=vals, column=col))
                 continue
             nums = find_numbers(cell)
             if not nums:
                 continue
+            if context is None:
+                context = " | ".join(t for t in texts if t)
             claims.append(Claim(key.name, nums[0].value, cell, ln.loc, ln.file, ln.line, section,
                                 context, "table", values=[n.value for n in nums], column=col))
     return claims
