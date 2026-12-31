@@ -84,17 +84,19 @@ def _mapped(name: str, value: object) -> tuple[str, float | str | bool | None] |
 
 
 def _literal(node: ast.AST) -> object:
-    """Evaluate constants and simple numeric expressions such as 1e-3, -1, 2**10, 3 * 10**-4."""
+    """Evaluate constants and simple numeric expressions such as 1e-3, -1, 2**10, 130 // 4, 3 * 10**-4."""
     try:
         return ast.literal_eval(node)
     except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
         pass
-    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Pow, ast.Div, ast.Add, ast.Sub)):
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Pow, ast.Div, ast.FloorDiv, ast.Add, ast.Sub)):
         left, right = _literal(node.left), _literal(node.right)
         if isinstance(left, (int, float)) and isinstance(right, (int, float)) and not isinstance(left, bool):
             try:
                 if isinstance(node.op, ast.Pow):
                     return left ** right if abs(right) < 64 else None
+                if isinstance(node.op, ast.FloorDiv):
+                    return left // right if right else None
                 return {ast.Mult: left * right, ast.Add: left + right, ast.Sub: left - right,
                         ast.Div: left / right if right else None}[type(node.op)]
             except (OverflowError, ZeroDivisionError):
