@@ -261,7 +261,8 @@ def _json_settings(rel: str, src: str) -> list[Setting]:
 
 
 MD_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-SHELL_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(\S+)\s*$")
+# A shell comment starts after whitespace, not inside the assignment word.
+SHELL_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(\S+)(?:\s+#.*)?\s*$")
 
 
 def _command_lines(rel: str, src: str) -> list[tuple[int, str]]:
