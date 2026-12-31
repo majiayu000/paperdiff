@@ -261,8 +261,27 @@ def _json_settings(rel: str, src: str) -> list[Setting]:
 
 
 MD_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-# A shell comment starts after whitespace, not inside the assignment word.
-SHELL_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(\S+)(?:\s+#.*)?\s*$")
+# NAME= clears an earlier value; a comment starts after whitespace, not inside the word.
+SHELL_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(\S*)(?:\s+#.*)?\s*$")
+# Keep literal dollars unresolved when shlex removes quotes and escapes.
+SHELL_QUOTED = re.compile(r'''\\.|'[^']*'|"(?:[^"\\]|\\.)*"''')
+
+
+def _protect_dollars(match: re.Match) -> str:
+    word = match.group()
+    # Within double quotes parameter expansion is allowed. Elsewhere, leave
+    # an extra '$' so the unresolved-variable check skips this argument.
+    return word if word.startswith('"') else word.replace("$", "$$")
+
+
+def _continues_command(line: str) -> bool:
+    # An isolated continuation or a split export still binds the next word.
+    if line.endswith("\\") and line[:-1].strip() not in ("", "export"):
+        try:
+            shlex.split(line, comments=True)
+        except ValueError:  # incomplete escape, not a comment or a literal backslash
+            return True
+    return False
 
 
 def _command_lines(rel: str, src: str) -> list[tuple[int, str]]:
@@ -307,10 +326,12 @@ def _command_settings(rel: str, src: str) -> list[Setting]:
         # Resolve simple bindings seen before this command, not later assignments.
         while pending is not None and pending[0] < ln:
             m = SHELL_ASSIGN.match(pending[1])
-            if m:
+            if m and (m.group(2) or pending[0] == 1 or not _continues_command(lines[pending[0] - 2])):
                 variables[m.group(1)] = m.group(2).strip("'\"")
             pending = next(shell_lines, None)
         try:
+            if variables and "$" in cmd:
+                cmd = SHELL_QUOTED.sub(_protect_dollars, cmd)
             tokens = shlex.split(cmd, comments=True)
         except ValueError:
             tokens = cmd.split()
