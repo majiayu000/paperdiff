@@ -7,6 +7,7 @@ from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .layer_decay import layer_decay_assignment, layer_decay_scalar
 from .keys import KEYS, KEYS_BY_NAME, PHRASES, Key, key_for_symbol
 from .values import Num, clean_latex, find_numbers
 
@@ -485,46 +486,6 @@ MAKECELL_RE = re.compile(r"\\(?:makecell|shortstack)(?:\[[^\]]*\])?\{[^{}]*\}")
 MULTICOL_RE = re.compile(r"\\multicolumn\s*\{(\d+)\}")
 
 
-# A coefficient can vary the rate across depth without being a time
-# schedule. Accept a single value with an explicit factor/depth annotation;
-# don't infer a setting from nominal, disabled or ablation-only prose.
-_LAYER_FACTOR = r"(?:decay )?(?:factor|coefficient)"
-_LAYER_DEPTH = r"(?:(?:per|each) (?:layer|block)|(?:over|across|with|by|along) (?:network depth|depth|layers|blocks))"
-_LAYER_NOTE = (
-    rf"(?:{_LAYER_FACTOR}|layer[- ]wise(?: schedule)?|"
-    rf"(?:(?:geometric(?: decay)?|applied|decay|linear) )?{_LAYER_DEPTH})"
-)
-
-
-def _layer_decay_scalar(cell: str) -> bool:
-    nums = find_numbers(cell)
-    if len(nums) != 1:
-        return False
-    n = nums[0]
-    before, after = cell[:n.start].strip(), cell[n.end:].strip()
-    return (not before or bool(re.fullmatch(_LAYER_FACTOR + r"\s*[:=]?", before, re.I))) and (
-        not after or bool(re.fullmatch(rf"(?:{_LAYER_NOTE}|\({_LAYER_NOTE}\))", after, re.I)))
-
-
-def _layer_decay_assignment(cell: str, assignments: list[re.Match[str]], i: int) -> bool:
-    """Isolate this assignment without treating commas inside its value as separators."""
-    match = assignments[i]
-    start, end = 0, len(cell)
-    if i:
-        # Only a separator after another assignment can begin a fresh clause.
-        prefix = cell[assignments[i - 1].end():match.start()]
-        last = max(prefix.rfind(";"), prefix.rfind(","))
-        if last >= 0:
-            start = assignments[i - 1].end() + last + 1
-    if i + 1 < len(assignments):
-        # A separator immediately before the next assignment ends this one.
-        tail = cell[match.end():assignments[i + 1].start()]
-        sep = re.search(r"[,;]\s*$", tail)
-        if sep:
-            end = match.end() + sep.start()
-    return not cell[start:match.start()].strip() and _layer_decay_scalar(cell[match.end():end].strip())
-
-
 def _is_number_cell(text: str) -> bool:
     nums = find_numbers(text)
     return len(nums) == 1 and nums[0].start == 0 and nums[0].end == len(text)
@@ -585,13 +546,15 @@ def _assignment_claims(cells, texts, header, group, rows_joined: _Joined, sectio
                 continue
             keys = {k.name: k for sym in re.split(r"\s*=\s*", m.group(1)) if sym.strip()
                     and (k := key_for_symbol(sym)) is not None}
-            if "layer_decay" in keys and not _layer_decay_assignment(cell, assignments, i):
+            if "layer_decay" in keys and not layer_decay_assignment(cell, assignments, i):
                 del keys["layer_decay"]
             col = header[j] if header and j < len(header) and header[j] else None
             col = " / ".join(x for x in (group, col) if x) or None
             ln = rows_joined.line_at(cpos)
             for key in sorted((k for k in keys.values() if k.kind != "str"), key=lambda k: k.name):
                 if header and j < len(header) and _wrong_warmup_unit(key, header[j]):
+                    continue
+                if key.name == "drop_path" and not _drop_path_assignment(cell, m):
                     continue
                 # Every claim in this row cites the same immutable text.
                 if context is None:
@@ -600,6 +563,46 @@ def _assignment_claims(cells, texts, header, group, rows_joined: _Joined, sectio
                                     section, context, "table", column=col,
                                     values=[nums[0].value]))
     return claims
+
+
+# An explicit maximum over network depth can be the scalar DropPath
+# parameter, unlike a changing rate over training time.
+_DROP_PATH_MAX = r"max(?:imum)?"
+_DROP_PATH_DEPTH = r"(?:over|across|along) (?:network depth|depth|layers)"
+_DROP_PATH_ANNOTATION = rf"(?:{_DROP_PATH_MAX}(?: {_DROP_PATH_DEPTH})?|linear(?:ly)? {_DROP_PATH_DEPTH})"
+
+
+def _drop_path_scalar(cell: str, nums) -> bool:
+    if len(nums) != 1:
+        return False
+    number = nums[0]
+    before = cell[:number.start].strip().lower()
+    after = cell[number.end:].strip().lower()
+    # Only accept plain values or explicit maximum/depth annotations.
+    # A nominal number in a disabled, conditional or scheduled cell is not
+    # evidence for the fixed code rate even when the numbers coincide.
+    return (not before or bool(re.fullmatch(_DROP_PATH_MAX + r"\s*[:=]?", before))) and (
+        not after or bool(re.fullmatch(rf"\({_DROP_PATH_ANNOTATION}\)", after)))
+
+
+def _drop_path_assignment(cell: str, match: re.Match) -> bool:
+    # A neighboring assignment may have its own scalar. Bound the value
+    # only at a separator followed by another assignment, not at a comma
+    # or semicolon within a qualification ("0.15; disabled").
+    separator = re.compile(r"[,;]\s*(?=" + ASSIGN_CHAIN_RE.pattern + ")")
+    prefix = cell[:match.start()].strip()
+    if prefix:
+        if not ASSIGN_CHAIN_RE.match(cell.lstrip()):
+            return False
+        previous = list(separator.finditer(cell, 0, match.end() + 1))
+        if not previous or previous[-1].end() != match.start():
+            return False
+    value = cell[match.end():]
+    end = separator.search(value)
+    if end:
+        value = value[:end.start()]
+    value = value.strip()
+    return _drop_path_scalar(value, find_numbers(value))
 
 
 def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
@@ -667,10 +670,12 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
                     claims.append(Claim(key.name, vals[0], cell, ln.loc, ln.file, ln.line, section,
                                         context, "table", values=vals, column=col))
                 continue
-            if key.name == "layer_decay" and not _layer_decay_scalar(cell):
+            if key.name == "layer_decay" and not layer_decay_scalar(cell):
                 continue
             nums = find_numbers(cell)
             if not nums:
+                continue
+            if key.name == "drop_path" and not _drop_path_scalar(cell, nums):
                 continue
             if context is None:
                 context = " | ".join(t for t in texts if t)
