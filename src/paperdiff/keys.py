@@ -53,6 +53,9 @@ KEYS: list[Key] = [
     Key("dropout", "float", r"dropout(?: rate| probability| ratio)?",
         code_names=("dropout", "dropout_rate", "dropout_prob", "hidden_dropout_prob", "drop_rate",
                     "p_dropout", "dropout_p")),
+    # Require the whole table label: a DropPath schedule is not a scalar rate.
+    Key("drop_path", "float", r"^drop(?:[- ]|\\?_)?path(?:(?:[- ]|\\?_)rate)?$",
+        code_names=("drop_path", "drop_path_rate")),
     Key("seed", "int", r"(?:random )?seeds?(?= *(?:=|of|is|:|\())",
         code_names=("seed", "random_seed", "rng_seed", "manual_seed"), core=True),
     Key("optimizer", "str", r"\b(?:AdamW|Adam|SGD|RMSprop|RMSProp|Adafactor|LAMB|Adagrad|Lion|Muon)\b",
