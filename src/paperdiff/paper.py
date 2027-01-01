@@ -539,6 +539,26 @@ def _assignment_claims(cells, texts, header, group, rows_joined: _Joined, sectio
     return claims
 
 
+# An explicit maximum over network depth can be the scalar DropPath
+# parameter, unlike a changing rate over training time.
+_DROP_PATH_MAX = r"max(?:imum)?"
+_DROP_PATH_DEPTH = r"(?:over|across|along) (?:network depth|depth|layers)"
+_DROP_PATH_ANNOTATION = rf"(?:{_DROP_PATH_MAX}(?: {_DROP_PATH_DEPTH})?|linear(?:ly)? {_DROP_PATH_DEPTH})"
+
+
+def _drop_path_scalar(cell: str, nums) -> bool:
+    if len(nums) != 1:
+        return False
+    number = nums[0]
+    before = cell[:number.start].strip().lower()
+    after = cell[number.end:].strip().lower()
+    # Only accept plain values or explicit maximum/depth annotations.
+    # A nominal number in a disabled, conditional or scheduled cell is not
+    # evidence for the fixed code rate even when the numbers coincide.
+    return (not before or bool(re.fullmatch(_DROP_PATH_MAX + r"\s*[:=]?", before))) and (
+        not after or bool(re.fullmatch(rf"\({_DROP_PATH_ANNOTATION}\)", after)))
+
+
 def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
     # Line breaks inside \makecell{a \\ b} are not row ends; blank them without shifting offsets.
     text = MAKECELL_RE.sub(lambda m: m.group(0).replace("\\\\", "  "), rows_joined.text)
@@ -596,6 +616,8 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
                 continue
             nums = find_numbers(cell)
             if not nums:
+                continue
+            if key.name == "drop_path" and not _drop_path_scalar(cell, nums):
                 continue
             if context is None:
                 context = " | ".join(t for t in texts if t)
