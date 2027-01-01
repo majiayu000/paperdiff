@@ -506,6 +506,25 @@ def _layer_decay_scalar(cell: str) -> bool:
         not after or bool(re.fullmatch(rf"(?:{_LAYER_NOTE}|\({_LAYER_NOTE}\))", after, re.I)))
 
 
+def _layer_decay_assignment(cell: str, assignments: list[re.Match[str]], i: int) -> bool:
+    """Isolate this assignment without treating commas inside its value as separators."""
+    match = assignments[i]
+    start, end = 0, len(cell)
+    if i:
+        # Only a separator after another assignment can begin a fresh clause.
+        prefix = cell[assignments[i - 1].end():match.start()]
+        last = max(prefix.rfind(";"), prefix.rfind(","))
+        if last >= 0:
+            start = assignments[i - 1].end() + last + 1
+    if i + 1 < len(assignments):
+        # A separator immediately before the next assignment ends this one.
+        tail = cell[match.end():assignments[i + 1].start()]
+        sep = re.search(r"[,;]\s*$", tail)
+        if sep:
+            end = match.end() + sep.start()
+    return not cell[start:match.start()].strip() and _layer_decay_scalar(cell[match.end():end].strip())
+
+
 def _is_number_cell(text: str) -> bool:
     nums = find_numbers(text)
     return len(nums) == 1 and nums[0].start == 0 and nums[0].end == len(text)
@@ -559,12 +578,15 @@ def _assignment_claims(cells, texts, header, group, rows_joined: _Joined, sectio
     context = None
     for j, (cpos, raw, _) in enumerate(cells):
         cell = clean_latex(raw)
-        for m in ASSIGN_CHAIN_RE.finditer(cell):
+        assignments = list(ASSIGN_CHAIN_RE.finditer(cell))
+        for i, m in enumerate(assignments):
             nums = find_numbers(cell[m.end():])
             if not nums or nums[0].start != 0:
                 continue
             keys = {k.name: k for sym in re.split(r"\s*=\s*", m.group(1)) if sym.strip()
                     and (k := key_for_symbol(sym)) is not None}
+            if "layer_decay" in keys and not _layer_decay_assignment(cell, assignments, i):
+                del keys["layer_decay"]
             col = header[j] if header and j < len(header) and header[j] else None
             col = " / ".join(x for x in (group, col) if x) or None
             ln = rows_joined.line_at(cpos)
