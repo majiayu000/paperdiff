@@ -34,7 +34,7 @@ KEYS: list[Key] = [
         code_names=("lr", "learning_rate", "base_lr", "init_lr", "max_lr", "peak_lr", "lr_max"), core=True),
     Key("batch_size", "int", r"(?:mini-?)?batch[- ]?sizes?",
         code_names=("batch_size", "bs", "train_batch_size", "per_device_train_batch_size", "train_bs",
-                    "global_batch_size", "total_batch_size", "batchsize"), core=True),
+                    "global_batch_size", "total_batch_size", "batchsize", "batch_size_per_gpu"), core=True),
     Key("epochs", "int", r"(?:training )?epochs?", number_before=True,
         code_names=("epochs", "num_epochs", "n_epochs", "num_train_epochs", "max_epochs", "nepochs"), core=True),
     Key("train_steps", "int", r"(?:training |optimization |gradient |update )?(?:steps|iterations|updates)",
@@ -115,10 +115,13 @@ def key_for_symbol(symbol: str) -> Key | None:
     return key_for_code_name(base)
 
 
+def code_leaf(name: str) -> str:
+    return name.strip("-").rsplit(".", 1)[-1].replace("-", "_").lower()
+
+
 def key_for_code_name(name: str) -> Key | None:
     """Map a code identifier (argparse dest, YAML path, kwarg) to a canonical key."""
-    leaf = name.strip("-").rsplit(".", 1)[-1].replace("-", "_").lower()
-    return _CODE_NAME_INDEX.get(leaf)
+    return _CODE_NAME_INDEX.get(code_leaf(name))
 
 
 PHRASES = [(k, re.compile(k.phrase, re.I if k.name not in ("optimizer",) else 0)) for k in KEYS]
