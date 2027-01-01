@@ -186,6 +186,11 @@ def classify(claim: Claim, settings: list[Setting], units: dict[str, bool] | Non
 
 def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], owned: set[str],
               stop: set[str]) -> Finding:
+    if claim.key == "learning_rate":
+        if claim.base_rate:
+            pairs = [(s, u) for s, u in pairs if not s.absolute_override]
+        else:
+            pairs = [(s, u) for s, u in pairs if s.name != "--blr"]
     if not pairs:
         return Finding("missing_in_code", claim.key, claim, note="no setting with this name found in the code")
     cands, scope = _scope(claim, pairs, units, owned, stop)
@@ -266,7 +271,7 @@ def align(paper: Paper, settings: list[Setting]) -> list[Finding]:
         if any(k in claimed or mentions(paper, k) for k in group):
             continue
         for k in group:
-            cands, effective = _top([s for s, _ in by_key.get(k, [])])
+            cands, effective = _top([s for s, _ in by_key.get(k, []) if s.name != "--blr"])
             if cands:
                 findings.append(Finding("missing_in_paper", k, None, cands, effective,
                                         note="the code sets this but the paper never mentions it"))

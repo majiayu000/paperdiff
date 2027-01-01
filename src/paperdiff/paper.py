@@ -103,6 +103,7 @@ class Claim:
     values: list[float | str] = field(default_factory=list)  # >1 when the paper lists several values
     column: str | None = None  # table row group and column header, "RoBERTa base LoRA / MNLI"
     step_scope: str | None = None  # inline main/ablation run within one section
+    base_rate: bool = False  # exact table label, not surrounding prose or model name
 
     def to_json(self) -> dict:
         d = {
@@ -599,7 +600,8 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
             if context is None:
                 context = " | ".join(t for t in texts if t)
             claims.append(Claim(key.name, nums[0].value, cell, ln.loc, ln.file, ln.line, section,
-                                context, "table", values=[n.value for n in nums], column=col))
+                                context, "table", values=[n.value for n in nums], column=col,
+                                base_rate=key.name == "learning_rate" and texts[idx].lower() == "base learning rate"))
     return claims
 
 
@@ -673,7 +675,7 @@ def extract(lines: list[Line]) -> list[Claim]:
 
     seen, unique = set(), []
     for c in claims:
-        sig = (c.key, str(c.value), c.loc, c.column, c.step_scope)
+        sig = (c.key, str(c.value), c.loc, c.column, c.step_scope, c.base_rate)
         if sig not in seen:
             seen.add(sig)
             unique.append(c)
