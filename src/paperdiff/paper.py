@@ -492,6 +492,12 @@ def _is_number_cell(text: str) -> bool:
 def _param_key(cell_raw: str) -> Key | None:
     """The setting a row is about, if this cell names one ("Batch Size", "# Epochs", "LoRA $\\alpha$")."""
     text = clean_latex(RULES_RE.sub(" ", cell_raw)).strip()
+    # A layer-wise LR label contains both "layer" and "lr". Only a complete
+    # coefficient label qualifies; never fall back to depth or the base rate.
+    if re.search(r"\blayer[- ]?wise\s+(?:lr|learning)\b", text, re.I):
+        label = _strip_cell(CITE_RE.sub("", cell_raw))
+        key = KEYS_BY_NAME["layer_decay"]
+        return key if re.fullmatch(key.phrase, label, re.I) else None
     if not text or len(_strip_cell(cell_raw)) > 40 or re.search(r"ratio|proportion|fraction", text, re.I):
         return None
     if find_numbers(text):  # "LoRA r = 8" labels a configuration in a results table, not a setting row

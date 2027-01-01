@@ -74,6 +74,8 @@ KEYS: list[Key] = [
                     "context_length", "max_len")),
     Key("hidden_size", "int", r"hidden (?:size|dimension|dim|width)s?|model dimension",
         code_names=("hidden_size", "hidden_dim", "d_model", "n_embd", "hidden_width", "width", "dim")),
+    Key("layer_decay", "float", r"^layer[- ]?wise (?:lr|learning[- ]rate) decay(?: (?:factor|coefficient))?$",
+        code_names=("layer_decay",)),
     Key("num_layers", "int", r"layers?\b", number_before=True,
         code_names=("num_layers", "n_layers", "n_layer", "num_hidden_layers", "depth"),
         context=r"(?i)transformer|mlp|network|lstm|encoder|decoder|model"),
