@@ -102,6 +102,15 @@ def _stages(text: str) -> set[str]:
     return {"pretrain" if m[1] else "finetune" for m in _EPOCH_STAGE.finditer(text)}
 
 
+def _claim_stages(claim: Claim) -> set[str]:
+    # Joint headings introduce both phases; an explicit child/column
+    # can narrow that scope. Opposing single-phase labels, however,
+    # cannot safely be resolved by picking the innermost one.
+    levels = [_stages(level) for level in _levels(claim)]
+    specific = set().union(*(stage for stage in levels if len(stage) == 1))
+    return specific or set().union(*levels)
+
+
 def _epoch_candidates(cands: list[_Candidate], stage: str) -> tuple[list[_Candidate], list[_Candidate]]:
     # Inspect original leaf names, not flattened scope units: a parent
     # directory or a --resume argument can describe the checkpoint instead.
@@ -120,7 +129,7 @@ def _epoch_candidates(cands: list[_Candidate], stage: str) -> tuple[list[_Candid
 
 def _scope(claim: Claim, cands: list[_Candidate], units: dict[str, bool], owned: set[str],
            stop: set[str]) -> tuple[list[Setting], str | None]:
-    stages = _stages(f"{claim.section} / {claim.column or ''}") if claim.key == "epochs" else set()
+    stages = _claim_stages(claim) if claim.key == "epochs" else set()
     # Keep ordinary dataset scoping, but never score a phase by substring.
     if stages:
         stop = stop | _STAGE_WORDS
