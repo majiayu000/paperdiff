@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .code import Setting
 from .keys import KEYS, KEYS_BY_NAME, code_leaf
-from .paper import Claim, Paper, mentions
+from .paper import NON_TRAINING, Claim, Paper, mentions
 from .values import equal, fmt
 
 UNOWNED = "files not tied to another section"
@@ -106,6 +107,29 @@ def _scope(claim: Claim, cands: list[_Candidate], units: dict[str, bool], owned:
     return [c for c, _ in cands], None
 
 
+def _gpu_batch_warning(claim: Claim, cands: list[Setting]) -> str | None:
+    if not any(code_leaf(s.name) == "batch_size_per_gpu" for s in cands):
+        return None
+    text = f"{claim.section} {claim.column or ''} {claim.context}"
+    if NON_TRAINING.search(text) or re.search(r"\b(?:eval|evaluate|validate|never|not|no|without)\b|n['’]t\b",
+                                             text, re.I):
+        return "the batch statement may be negated or for evaluation rather than training"
+
+    # Precedence only resolves alternatives for one run. A command can
+    # override its own script's default, not an unrelated config or script.
+    if len({Path(s.target or s.file) for s in cands}) > 1:
+        return "the per-GPU batch settings may belong to different runs"
+    if any(s.batch_role == "uncertain" for s in cands):
+        return "the script does not clearly use the per-GPU batch for training"
+    if any(s.batch_role == "probe" for s in cands) and not re.search(
+        r"\blinear[- ](?:prob(?:e|ing)|classifier|head)\b", text, re.I
+    ):
+        return "a frozen-feature probe need not use the pretraining batch"
+    if _uncertain_gpu_batch(claim, cands):
+        return "batch_size_per_gpu is per-device; the paper and top settings must all specify that unit"
+    return None
+
+
 def _uncertain_gpu_batch(claim: Claim, cands: list[Setting]) -> bool:
     # Equal numbers at the same priority can hide mixed units in effective.
     names = {code_leaf(s.name) for s in cands if s.priority == cands[0].priority}
@@ -120,7 +144,7 @@ def _uncertain_gpu_batch(claim: Claim, cands: list[Setting]) -> bool:
     text = claim.context
     if len(re.findall(label, text, re.I)) != 1 or text.endswith("..."):
         return True
-    if re.search(r"\b(?:global|effective|total|not)\b", text, re.I):
+    if re.search(r"\b(?:global|effective|total)\b", text, re.I):
         return True
     value = rf"(?: (?:of |is )?{re.escape(claim.raw)})?"
     return not re.search(rf"\b(?:{local}[- ]{label}|{label}{value} {local})\b", text, re.I)
@@ -173,9 +197,8 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
     in_top = any(equal(v, claim.value) for v in effective)
     multi = len(claim.values) > 1
 
-    if claim.key == "batch_size" and _uncertain_gpu_batch(claim, cands):
-        return Finding("ambiguous", claim.key, claim, cands, effective, scope,
-                       "batch_size_per_gpu is per-device; the paper and top settings must all specify that unit")
+    if claim.key == "batch_size" and (warning := _gpu_batch_warning(claim, cands)):
+        return Finding("ambiguous", claim.key, claim, cands, effective, scope, warning)
 
     if in_top and not multi and len(effective) == 1:
         return Finding("match", claim.key, claim, cands, effective, scope)
