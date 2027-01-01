@@ -49,6 +49,25 @@ EPOCH_STOP = re.compile(
     r"\s+after\s+(?P<count>\d+)\s+epochs?\.?\s*",
     re.I,
 )
+# "Run" alone also describes evaluation, sampling and test-time adaptation.
+# Only admit the complete, affirmative optimization count, optionally inside
+# a revision markup block that may continue into the next sentence.
+OPTIMIZATION_RUN = re.compile(
+    r"\s*(?:\\begin\{document\}\s*)?(?:\\blue\{\s*)?we\s+run\s+[1-9]\d*[kK]?\s+optimization iterations"
+    r"(?:\s+with\s+a\s+batch\s+size\s+of\s+[1-9]\d*)?\.?\}?\s*",
+    re.I,
+)
+# "For the ablations" satisfies the generic "for" context on its own.
+# Require a positive, explicit training budget before assigning this scope.
+ABLATION_RUN = re.compile(
+    r"(?:^|\.\}+)\s*(?:\\begin\{document\}\s*)?for\s+(?:the\s+)?ablations?,\s+we\s+"
+    r"(?:(?P<negative>do\s+not|don't|never)\s+)?run\s+$", re.I,
+)
+ABLATION_BUDGET = re.compile(
+    r"[1-9]\d*[kK]?\s+(?:training|optimization)\s+(?:steps|iterations|updates)"
+    r"(?:\s+with\s+[^.;:!?]+)?\.?\}?\s*", re.I,
+)
+NON_TRAINING = re.compile(r"\b(?:evaluation|validation|inference|sampling|test)\b", re.I)
 WINDOW_AFTER = 80
 WINDOW_BEFORE = 40
 
@@ -83,6 +102,7 @@ class Claim:
     origin: str  # "text" | "table"
     values: list[float | str] = field(default_factory=list)  # >1 when the paper lists several values
     column: str | None = None  # table row group and column header, "RoBERTa base LoRA / MNLI"
+    step_scope: str | None = None  # inline main/ablation run within one section
 
     def to_json(self) -> dict:
         d = {
@@ -334,6 +354,13 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
         claims.append(Claim(key, value, raw_v, ln.loc, ln.file, ln.line, section, context, "text",
                             values=values or [value]))
 
+    def starts_sentence() -> bool:
+        # A split after "At test time:" must not hide the qualifier.
+        previous = offset
+        while previous and joined.text[previous - 1].isspace():
+            previous -= 1
+        return not previous or joined.text[previous - 1] == "."
+
     endpoint = None
     if "stop" in sent.lower():
         preamble, marker, _ = sent.rpartition(r"\begin{document}")
@@ -369,8 +396,15 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
                 for ratio in _training_ratios(sent):
                     add(key.name, ratio, ratio.start)
             continue
+        optimization_run = False
         if key.context and not re.search(key.context, sent):
-            continue
+            if key.name != "train_steps" or not OPTIMIZATION_RUN.fullmatch(sent):
+                continue
+            if NON_TRAINING.search(section):
+                continue
+            optimization_run = True
+            if not starts_sentence():
+                continue
         for m in rx.finditer(sent):
             if key.kind == "str":
                 add(key.name, m.group(0), m.start())
@@ -392,9 +426,23 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
                 if key.name in ("epochs", "train_steps") and COUNT_SKIP_BEFORE.search(window[:n.start]):
                     if key.name != "epochs" or lo + n.start != endpoint:
                         continue
-                if key.name == "train_steps" and lo + n.start in warmups:
-                    continue
+                ablation = None
+                if key.name == "train_steps":
+                    if lo + n.start in warmups:
+                        continue
+                    ablation = ABLATION_RUN.search(sent, 0, lo + n.start)
+                    if ablation and (
+                        ablation["negative"] or not ABLATION_BUDGET.fullmatch(sent, lo + n.start)
+                        or NON_TRAINING.search(section) or NON_TRAINING.search(sent, lo + n.start)
+                        or (not ablation.start() and not starts_sentence())
+                    ):
+                        continue
                 add(key.name, n, lo + n.start)
+                if key.name == "train_steps":
+                    if optimization_run:
+                        claims[-1].step_scope = "ablation" if "ablation" in section.lower() else "main"
+                    elif ablation:
+                        claims[-1].step_scope = "ablation"
                 continue
             if key.name == "warmup_steps":
                 continue  # Counted above using the original source offsets.
@@ -625,7 +673,7 @@ def extract(lines: list[Line]) -> list[Claim]:
 
     seen, unique = set(), []
     for c in claims:
-        sig = (c.key, str(c.value), c.loc, c.column)
+        sig = (c.key, str(c.value), c.loc, c.column, c.step_scope)
         if sig not in seen:
             seen.add(sig)
             unique.append(c)
