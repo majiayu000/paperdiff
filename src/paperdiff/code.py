@@ -50,6 +50,7 @@ class Setting:
     line: int
     text: str  # the source line, trimmed
     target: str | None = None  # for commands: the script they launch
+    accumulation_line: int | None = None  # context for a bare batch size, not another batch candidate
 
     absolute_override: bool = False  # only when a mixed command has a proven parser
 
@@ -119,6 +120,53 @@ def _call_name(func: ast.AST) -> str:
     return ""
 
 
+def _accumulates(expr: ast.expr) -> bool:
+    """Prove a positive integer product exceeds one without computing it."""
+    factors = [expr]
+    multiple = False
+    while factors:
+        node = factors.pop()
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+            factors.extend((node.left, node.right))
+        elif isinstance(node, ast.Constant) and type(node.value) is int and node.value > 0:
+            multiple |= node.value > 1
+        else:
+            return False
+    return multiple
+
+
+def _batch_context(body: list[ast.stmt]) -> dict[ast.expr, int]:
+    """Pair direct sibling assignments only, regardless of declaration order."""
+    batches = []
+    steps = []
+    for stmt in body:
+        if isinstance(stmt, ast.Assign):
+            # Chained and unpacking targets can rebind the same name, even
+            # though their values are not interpreted as simple declarations.
+            if len(stmt.targets) != 1 or not isinstance(stmt.targets[0], ast.Name):
+                if any(isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)
+                       and part.id == "gradient_accumulation_steps"
+                       for target in stmt.targets for part in ast.walk(target)):
+                    return {}
+                continue
+            target = stmt.targets[0]
+        elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
+            target = stmt.target
+        else:
+            continue
+        if not isinstance(target, ast.Name) or stmt.value is None:
+            continue
+        if target.id == "gradient_accumulation_steps":
+            if isinstance(stmt, ast.AugAssign):
+                return {}
+            steps.append(stmt.value)
+        elif target.id == "batch_size":
+            batches.append(stmt.value)
+    if batches and len(steps) == 1 and _accumulates(steps[0]):
+        return {batch: steps[0].lineno for batch in batches}
+    return {}
+
+
 def _python_settings(rel: str, src: str, parsers: dict[str, Declaration | str] | None = None) -> list[Setting]:
     try:
         with warnings.catch_warnings():
@@ -128,6 +176,7 @@ def _python_settings(rel: str, src: str, parsers: dict[str, Declaration | str] |
         return []
     lines = src.splitlines()
     out: list[Setting] = []
+    accumulation: dict[ast.AST, int] = {}
 
     if parsers is not None and "/" not in rel and "argparse" in src:
         if parser := inspect_parser(tree, lines):
@@ -146,9 +195,12 @@ def _python_settings(rel: str, src: str, parsers: dict[str, Declaration | str] |
             if v is None or (isinstance(v, float) and not math.isfinite(v)):
                 return
         ln = getattr(node, "lineno", 1)
-        out.append(Setting(key, name, v, source, rel, ln, lines[ln - 1].strip()[:200] if ln <= len(lines) else ""))
+        out.append(Setting(key, name, v, source, rel, ln, lines[ln - 1].strip()[:200] if ln <= len(lines) else "",
+                           accumulation_line=accumulation.get(node)))
 
     for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            accumulation.update(_batch_context(node.body))
         if isinstance(node, ast.Call):
             fname = _call_name(node.func)
             if fname == "add_argument":
