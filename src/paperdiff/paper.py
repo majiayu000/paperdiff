@@ -49,6 +49,15 @@ EPOCH_STOP = re.compile(
     r"\s+after\s+(?P<count>\d+)\s+epochs?\.?\s*",
     re.I,
 )
+# "Run" alone also describes evaluation, sampling and test-time adaptation.
+# Only admit the complete, affirmative optimization count, optionally inside
+# a revision markup block that may continue into the next sentence.
+OPTIMIZATION_RUN = re.compile(
+    r"\s*(?:\\begin\{document\}\s*)?(?:\\blue\{\s*)?we\s+run\s+[1-9]\d*[kK]?\s+optimization iterations"
+    r"(?:\s+with\s+a\s+batch\s+size\s+of\s+[1-9]\d*)?\.?\}?\s*",
+    re.I,
+)
+ABLATION_RUN = re.compile(r"(?:^|\.\}+)\s*for\s+(?:the\s+)?ablations?,\s+we\s+run\s+$", re.I)
 WINDOW_AFTER = 80
 WINDOW_BEFORE = 40
 
@@ -83,6 +92,7 @@ class Claim:
     origin: str  # "text" | "table"
     values: list[float | str] = field(default_factory=list)  # >1 when the paper lists several values
     column: str | None = None  # table row group and column header, "RoBERTa base LoRA / MNLI"
+    step_scope: str | None = None  # inline main/ablation run within one section
 
     def to_json(self) -> dict:
         d = {
@@ -369,8 +379,19 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
                 for ratio in _training_ratios(sent):
                     add(key.name, ratio, ratio.start)
             continue
+        optimization_run = False
         if key.context and not re.search(key.context, sent):
-            continue
+            if key.name != "train_steps" or not OPTIMIZATION_RUN.fullmatch(sent):
+                continue
+            if re.search(r"\b(?:evaluation|validation|inference|sampling|test)\b", section, re.I):
+                continue
+            optimization_run = True
+            # A split after "At test time:" must not hide the qualifier.
+            previous = offset
+            while previous and joined.text[previous - 1].isspace():
+                previous -= 1
+            if previous and joined.text[previous - 1] != ".":
+                continue
         for m in rx.finditer(sent):
             if key.kind == "str":
                 add(key.name, m.group(0), m.start())
@@ -395,6 +416,11 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
                 if key.name == "train_steps" and lo + n.start in warmups:
                     continue
                 add(key.name, n, lo + n.start)
+                if key.name == "train_steps":
+                    if optimization_run:
+                        claims[-1].step_scope = "ablation" if "ablation" in section.lower() else "main"
+                    elif ABLATION_RUN.search(sent, 0, lo + n.start):
+                        claims[-1].step_scope = "ablation"
                 continue
             if key.name == "warmup_steps":
                 continue  # Counted above using the original source offsets.
@@ -625,7 +651,7 @@ def extract(lines: list[Line]) -> list[Claim]:
 
     seen, unique = set(), []
     for c in claims:
-        sig = (c.key, str(c.value), c.loc, c.column)
+        sig = (c.key, str(c.value), c.loc, c.column, c.step_scope)
         if sig not in seen:
             seen.add(sig)
             unique.append(c)

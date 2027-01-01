@@ -91,6 +91,12 @@ _Candidate = tuple[Setting, str]  # setting and its normalized scope unit
 def _scope(claim: Claim, cands: list[_Candidate], units: dict[str, bool], owned: set[str],
            stop: set[str]) -> tuple[list[Setting], str | None]:
     allowed, used = _scope_units(claim, units, {u for _, u in cands}, stop)
+    # Inline ablation runs can share the main experiment's section. Never
+    # assign their training budget to a generic config, even if values agree.
+    if claim.step_scope == "ablation":
+        return [c for c, u in cands if u in allowed and "ablation" in u], "ablation"
+    if claim.step_scope == "main":
+        cands = [(c, u) for c, u in cands if "ablation" not in u]
     if used:
         return [c for c, u in cands if u in allowed], " > ".join(used)
     # No section title points at a file: prefer files that no other section claims.
