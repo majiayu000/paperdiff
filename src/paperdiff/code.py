@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from .keys import key_for_code_name
+from .keys import code_leaf, key_for_code_name
 from .values import parse_scalar
 
 # Higher wins when guessing which value is in effect (docs/design.md §4).
@@ -49,6 +49,7 @@ class Setting:
     text: str  # the source line, trimmed
     target: str | None = None  # for commands: the script they launch
     accumulation_line: int | None = None  # context for a bare batch size, not another batch candidate
+    batch_role: str | None = None  # internal evidence, not an assertion that a run occurred
 
     @property
     def loc(self) -> str:
@@ -71,7 +72,7 @@ def _mapped(name: str, value: object) -> tuple[str, float | str | bool | None] |
     if key is None:
         return None
     v = parse_scalar(value)
-    leaf = name.strip("-").rsplit(".", 1)[-1].replace("-", "_").lower()
+    leaf = code_leaf(name)
     if isinstance(v, float) and leaf in key.code_transforms:
         v = key.code_transforms[leaf](v)
     if key.kind in ("int", "float") and (not isinstance(v, float) or not math.isfinite(v)):
@@ -163,13 +164,48 @@ def _batch_context(body: list[ast.stmt]) -> dict[ast.expr, int]:
     return {}
 
 
-def _python_settings(rel: str, src: str) -> list[Setting]:
+def _batch_role(tree: ast.Module) -> str | None:
+    """Look for reasons NOT to treat a local per-GPU flag as pretraining.
+
+    No data flow or execution: only inspect parsed references and calls. A
+    standalone parser fragment remains a default, not proof of an unused flag.
+    """
+    calls = set()
+    read = frozen = head = evaluation = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "batch_size_per_gpu" and isinstance(node.ctx, ast.Load):
+            read = True
+        if isinstance(node, ast.If) and _call_name(node.test) in {"eval", "evaluate", "validate", "eval_only"}:
+            evaluation = True
+        if not isinstance(node, ast.Call):
+            continue
+        name = _call_name(node.func)
+        calls.add(name)
+        if name == "requires_grad_" and node.args and isinstance(node.args[0], ast.Constant):
+            frozen |= node.args[0].value is False
+        if name == "train" and isinstance(node.func, ast.Attribute):
+            head |= bool(re.search(r"(?:^|_)(?:classifier|head|probe)$", _call_name(node.func.value)))
+    if not read and calls & {"parse_args", "parse_known_args"}:
+        return "uncertain"
+    if read and frozen and head:
+        return "probe"
+    if read and "backward" not in calls:
+        if evaluation or calls & {"evaluate", "validate", "validation", "inference"}:
+            return "uncertain"
+    return None
+
+
+def _python_settings(rel: str, src: str, roles: dict[str, str] | None = None) -> list[Setting]:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)  # warnings about the target repo's code, not ours
             tree = ast.parse(src)
     except (SyntaxError, ValueError):
         return []
+    # A required argument can have a command value but no extracted default.
+    if roles is not None and ("batch_size_per_gpu" in src or "batch-size-per-gpu" in src):
+        if role := _batch_role(tree):
+            roles[rel] = role
     lines = src.splitlines()
     out: list[Setting] = []
     accumulation: dict[ast.AST, int] = {}
@@ -427,9 +463,19 @@ def _repo_files(root: Path) -> Iterator[Path]:
         yield from (folder / name for name in files)
 
 
+def _evaluation_batch(s: Setting) -> bool:
+    # Evaluation scripts can use exactly the same per-GPU option as training.
+    if s.key != "batch_size" or code_leaf(s.name) != "batch_size_per_gpu":
+        return False
+    scope = f"{s.file} {s.target or ''} {s.name.rpartition('.')[0]}"
+    return bool(re.search(r"(?<![a-z0-9])(?:eval|evaluate|evaluation|val|validation|test|inference)(?![a-z0-9])",
+                          scope, re.I))
+
+
 def extract_repo(root: Path, excludes: list[str] | None = None) -> list[Setting]:
     excludes = excludes or []
     settings: list[Setting] = []
+    roles: dict[str, str] = {}
     for path in sorted(_repo_files(root)):
         if not path.is_file() or path.is_symlink():
             continue
@@ -455,11 +501,15 @@ def extract_repo(root: Path, excludes: list[str] | None = None) -> list[Setting]
             src = path.read_text(errors="replace")
         r = str(rel)
         if suffix == ".py":
-            settings.extend(_python_settings(r, src))
+            settings.extend(_python_settings(r, src, roles))
         elif suffix in (".yaml", ".yml"):
             settings.extend(_yaml_settings(r, src))
         elif suffix == ".json":
             settings.extend(_json_settings(r, src))
         else:
             settings.extend(_command_settings(r, src))
-    return settings
+    for s in settings:
+        if s.key == "batch_size" and code_leaf(s.name) == "batch_size_per_gpu":
+            s.batch_role = roles.get(str(Path(s.target or s.file)))
+    # An evaluation script may actually train a frozen-feature linear probe.
+    return [s for s in settings if s.batch_role == "probe" or not _evaluation_batch(s)]
