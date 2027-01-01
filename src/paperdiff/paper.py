@@ -544,6 +544,8 @@ def _assignment_claims(cells, texts, header, group, rows_joined: _Joined, sectio
             for key in sorted((k for k in keys.values() if k.kind != "str"), key=lambda k: k.name):
                 if header and j < len(header) and _wrong_warmup_unit(key, header[j]):
                     continue
+                if key.name == "drop_path" and not _drop_path_assignment(cell, m):
+                    continue
                 # Every claim in this row cites the same immutable text.
                 if context is None:
                     context = " | ".join(t for t in texts if t)
@@ -571,6 +573,26 @@ def _drop_path_scalar(cell: str, nums) -> bool:
     # evidence for the fixed code rate even when the numbers coincide.
     return (not before or bool(re.fullmatch(_DROP_PATH_MAX + r"\s*[:=]?", before))) and (
         not after or bool(re.fullmatch(rf"\({_DROP_PATH_ANNOTATION}\)", after)))
+
+
+def _drop_path_assignment(cell: str, match: re.Match) -> bool:
+    # A neighboring assignment may have its own scalar. Bound the value
+    # only at a separator followed by another assignment, not at a comma
+    # or semicolon within a qualification ("0.15; disabled").
+    separator = re.compile(r"[,;]\s*(?=" + ASSIGN_CHAIN_RE.pattern + ")")
+    prefix = cell[:match.start()].strip()
+    if prefix:
+        if not ASSIGN_CHAIN_RE.match(cell.lstrip()):
+            return False
+        previous = list(separator.finditer(cell, 0, match.end() + 1))
+        if not previous or previous[-1].end() != match.start():
+            return False
+    value = cell[match.end():]
+    end = separator.search(value)
+    if end:
+        value = value[:end.start()]
+    value = value.strip()
+    return _drop_path_scalar(value, find_numbers(value))
 
 
 def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
