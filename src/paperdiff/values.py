@@ -16,6 +16,8 @@ _LATEX_WRAPPERS = re.compile(r"\\(?:texttt|mathrm|text|textbf|textit|mathbf|emph
 _LATEX_SPACES = re.compile(r"\\[,;:! ]|~|\\quad|\\qquad")
 
 # 3 x 10^{-4}, 10^{-4}, 1e-4, 5,000, 0.1, 50k, 1M, 10%
+_SUPERSCRIPT_EXP = str.maketrans("⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹", "+-0123456789")
+
 NUM_RE = re.compile(
     r"""
     (?<![\w.])
@@ -24,10 +26,12 @@ NUM_RE = re.compile(
         |
         10\s*(?P<exp4>−\d+)  # PDF text flattens a superscript: 10⁻⁵ comes out as "10−5" (U+2212)
         |
+        10(?P<exp_sup>[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)
+        |
         (?P<mant>(?:\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+))
         (?:\s*[eE]\s*(?P<exp>[-+−]?\d+))?
         (?:\s*[x*×⋅·]\s*10\s*
-            (?:\^\s*\{?\s*(?P<exp2>[-+−]?\d+)\s*\}?|(?P<exp_flat>−\d+))
+            (?:\^\s*\{?\s*(?P<exp2>[-+−]?\d+)\s*\}?|(?P<exp_flat>−\d+)|(?P<exp_prod_sup>[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))
         )?
     )
     (?P<suffix>\s*[kKM](?![A-Za-z]))?
@@ -67,14 +71,16 @@ def find_numbers(s: str, words: bool = False) -> list[Num]:
     for m in NUM_RE.finditer(s):
         if m.group("exp3") is not None or m.group("exp4") is not None:
             v = 10.0 ** int((m.group("exp3") or m.group("exp4")).replace("−", "-"))
+        elif m.group("exp_sup") is not None:
+            v = 10.0 ** int(m.group("exp_sup").translate(_SUPERSCRIPT_EXP))
         else:
             v = float(m.group("mant").replace(",", ""))
             if m.group("exp"):
                 v *= 10.0 ** int(m.group("exp").replace("−", "-"))
             # Some PDF extractors flatten the superscript after a multiplier too.
-            product_exp = m.group("exp2") or m.group("exp_flat")
+            product_exp = m.group("exp2") or m.group("exp_flat") or m.group("exp_prod_sup")
             if product_exp:
-                v *= 10.0 ** int(product_exp.replace("−", "-"))
+                v *= 10.0 ** int(product_exp.translate(_SUPERSCRIPT_EXP).replace("−", "-"))
         suffix = (m.group("suffix") or "").strip()
         if suffix in ("k", "K"):
             v *= 1_000
