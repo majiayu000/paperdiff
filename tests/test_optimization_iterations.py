@@ -81,3 +81,46 @@ def test_same_line_equal_totals_remain_separate():
     text = "We run 25k optimization iterations. For the ablations, we run 25k training steps."
     claims = extract([Line("main.tex", 1, text)])
     assert [c.step_scope for c in claims if c.key == "train_steps"] == ["main", "ablation"]
+
+
+@pytest.mark.parametrize("clause", [
+    "run 5000 evaluation iterations",
+    "run 5000 inference iterations",
+    "run 5000 sampling iterations",
+    "run 5000 test-time iterations",
+    "run 5000 validation steps",
+    "run 5000 iterations",
+    "run 5000 optimization iterations at inference time",
+    "run 5000 training steps per task",
+    "run 5000 optimization iterations with a batch size of 16 at test time",
+    "do not run 5000 training steps",
+    "never run 5000 training steps",
+])
+def test_ablation_prefix_is_not_training_evidence(clause):
+    claims = extract([
+        Line("main.tex", 1, "We run 25k optimization iterations."),
+        Line("main.tex", 2, f"For the ablations, we {clause}."),
+    ])
+    assert [(c.raw, c.step_scope) for c in claims if c.key == "train_steps"] == [("25k", "main")]
+
+
+@pytest.mark.parametrize("budget", [
+    "training steps", "optimization iterations", "training iterations",
+    "training steps with a compact backbone, with the same training schedule as the main model",
+])
+def test_explicit_ablation_budget_keeps_scope(budget):
+    claims = extract([Line("main.tex", 1, f"For the ablations, we run 5000 {budget}.")])
+    assert [(c.raw, c.step_scope) for c in claims if c.key == "train_steps"] == [("5000", "ablation")]
+
+
+def test_ablation_optimization_under_inference_heading():
+    claims = extract([
+        Line("main.tex", 1, r"\section{Inference}"),
+        Line("main.tex", 2, "For the ablations, we run 5000 optimization iterations."),
+    ])
+    assert not any(c.key == "train_steps" for c in claims)
+
+
+def test_ablation_after_test_time_qualifier():
+    text = "At test time: For the ablations, we run 5000 optimization iterations."
+    assert not any(c.key == "train_steps" for c in extract([Line("main.tex", 1, text)]))

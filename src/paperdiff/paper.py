@@ -57,7 +57,17 @@ OPTIMIZATION_RUN = re.compile(
     r"(?:\s+with\s+a\s+batch\s+size\s+of\s+[1-9]\d*)?\.?\}?\s*",
     re.I,
 )
-ABLATION_RUN = re.compile(r"(?:^|\.\}+)\s*for\s+(?:the\s+)?ablations?,\s+we\s+run\s+$", re.I)
+# "For the ablations" satisfies the generic "for" context on its own.
+# Require a positive, explicit training budget before assigning this scope.
+ABLATION_RUN = re.compile(
+    r"(?:^|\.\}+)\s*(?:\\begin\{document\}\s*)?for\s+(?:the\s+)?ablations?,\s+we\s+"
+    r"(?:(?P<negative>do\s+not|don't|never)\s+)?run\s+$", re.I,
+)
+ABLATION_BUDGET = re.compile(
+    r"[1-9]\d*[kK]?\s+(?:training|optimization)\s+(?:steps|iterations|updates)"
+    r"(?:\s+with\s+[^.;:!?]+)?\.?\}?\s*", re.I,
+)
+NON_TRAINING = re.compile(r"\b(?:evaluation|validation|inference|sampling|test)\b", re.I)
 WINDOW_AFTER = 80
 WINDOW_BEFORE = 40
 
@@ -344,6 +354,13 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
         claims.append(Claim(key, value, raw_v, ln.loc, ln.file, ln.line, section, context, "text",
                             values=values or [value]))
 
+    def starts_sentence() -> bool:
+        # A split after "At test time:" must not hide the qualifier.
+        previous = offset
+        while previous and joined.text[previous - 1].isspace():
+            previous -= 1
+        return not previous or joined.text[previous - 1] == "."
+
     endpoint = None
     if "stop" in sent.lower():
         preamble, marker, _ = sent.rpartition(r"\begin{document}")
@@ -383,14 +400,10 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
         if key.context and not re.search(key.context, sent):
             if key.name != "train_steps" or not OPTIMIZATION_RUN.fullmatch(sent):
                 continue
-            if re.search(r"\b(?:evaluation|validation|inference|sampling|test)\b", section, re.I):
+            if NON_TRAINING.search(section):
                 continue
             optimization_run = True
-            # A split after "At test time:" must not hide the qualifier.
-            previous = offset
-            while previous and joined.text[previous - 1].isspace():
-                previous -= 1
-            if previous and joined.text[previous - 1] != ".":
+            if not starts_sentence():
                 continue
         for m in rx.finditer(sent):
             if key.kind == "str":
@@ -413,13 +426,22 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
                 if key.name in ("epochs", "train_steps") and COUNT_SKIP_BEFORE.search(window[:n.start]):
                     if key.name != "epochs" or lo + n.start != endpoint:
                         continue
-                if key.name == "train_steps" and lo + n.start in warmups:
-                    continue
+                ablation = None
+                if key.name == "train_steps":
+                    if lo + n.start in warmups:
+                        continue
+                    ablation = ABLATION_RUN.search(sent, 0, lo + n.start)
+                    if ablation and (
+                        ablation["negative"] or not ABLATION_BUDGET.fullmatch(sent, lo + n.start)
+                        or NON_TRAINING.search(section) or NON_TRAINING.search(sent, lo + n.start)
+                        or (not ablation.start() and not starts_sentence())
+                    ):
+                        continue
                 add(key.name, n, lo + n.start)
                 if key.name == "train_steps":
                     if optimization_run:
                         claims[-1].step_scope = "ablation" if "ablation" in section.lower() else "main"
-                    elif ABLATION_RUN.search(sent, 0, lo + n.start):
+                    elif ablation:
                         claims[-1].step_scope = "ablation"
                 continue
             if key.name == "warmup_steps":
