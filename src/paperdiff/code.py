@@ -17,6 +17,7 @@ from pathlib import Path
 
 import yaml
 
+from .base_rate import Declaration, inspect_parser
 from .keys import key_for_code_name
 from .values import parse_scalar
 
@@ -48,6 +49,8 @@ class Setting:
     line: int
     text: str  # the source line, trimmed
     target: str | None = None  # for commands: the script they launch
+
+    absolute_override: bool = False  # only when a mixed command has a proven parser
 
     @property
     def loc(self) -> str:
@@ -115,7 +118,7 @@ def _call_name(func: ast.AST) -> str:
     return ""
 
 
-def _python_settings(rel: str, src: str) -> list[Setting]:
+def _python_settings(rel: str, src: str, parsers: dict[str, Declaration | str] | None = None) -> list[Setting]:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)  # warnings about the target repo's code, not ours
@@ -124,6 +127,10 @@ def _python_settings(rel: str, src: str) -> list[Setting]:
         return []
     lines = src.splitlines()
     out: list[Setting] = []
+
+    if parsers is not None and "/" not in rel and "argparse" in src:
+        if parser := inspect_parser(tree, lines):
+            parsers[rel] = parser
 
     def add(name: str, value: object, source: str, node: ast.AST, key: str | None = None) -> None:
         if value is _NOT_LITERAL:
@@ -314,7 +321,27 @@ def _command_lines(rel: str, src: str) -> list[tuple[int, str]]:
     return out
 
 
-def _command_settings(rel: str, src: str) -> list[Setting]:
+def _base_flags(tokens: list[str], target: str | None) -> set[str]:
+    """Require a literal script launch, not a .py option value or a compound shell command."""
+    if not target or not target.endswith(".py") or tokens.count(target) != 1:
+        return set()
+    prefix = tokens[:tokens.index(target)]
+    while prefix and re.fullmatch(r"[A-Za-z_]\w*=\S+", prefix[0]):
+        prefix.pop(0)
+    if not prefix or not re.fullmatch(r"python[0-9.]*", prefix[0]):
+        return set()
+    if len(prefix) > 1 and not (prefix[1:3] == ["-m", "torch.distributed.launch"] and
+                                all(re.fullmatch(r"--nproc_per_node=\d+", t) for t in prefix[3:])):
+        return set()
+    if any(re.search(r"[;&|]", t) for t in tokens):
+        return set()
+    # Inspect raw flag names before unresolved shell variables are discarded.
+    flags = [t.partition("=")[0] for t in tokens[tokens.index(target) + 1:]]
+    return set(flags) if flags.count("--blr") == 1 and "--" not in flags else set()
+
+
+def _command_settings(rel: str, src: str, base_commands: list[Setting] | None = None,
+                      overrides: list[Setting] | None = None) -> list[Setting]:
     variables: dict[str, str] = {}
     lines = src.splitlines()
     shell_lines = iter(enumerate(lines, 1)) if not rel.lower().endswith(".md") else iter(())
@@ -327,13 +354,18 @@ def _command_settings(rel: str, src: str) -> list[Setting]:
             if m:
                 variables[m.group(1)] = m.group(2).strip("'\"")
             pending = next(shell_lines, None)
+        valid_shell = True
         try:
             tokens = shlex.split(cmd, comments=True)
         except ValueError:
+            valid_shell = False
             tokens = cmd.split()
         target = next((t for t in tokens if t.endswith(".py")), None)
         if target is None and "-m" in tokens and tokens.index("-m") + 1 < len(tokens):
             target = tokens[tokens.index("-m") + 1]
+        flags = _base_flags(tokens, target) if valid_shell and "--blr" in cmd else set()
+        mixed = flags & {"--lr", "--learning-rate", "--learning_rate", "--base_lr", "--base-lr"}
+        base_only = flags and not mixed
         i = 0
         while i < len(tokens):
             tok = tokens[i]
@@ -352,10 +384,19 @@ def _command_settings(rel: str, src: str) -> list[Setting]:
             value = re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: variables.get(m.group(1), m.group(0)), value)
             if "$" in value:
                 continue
+            if base_only and name == "--blr" and base_commands is not None:
+                number = parse_scalar(value)
+                if isinstance(number, float) and 0 <= number < math.inf:
+                    base_commands.append(Setting("learning_rate", name, number, "command", rel, ln,
+                                                 lines[ln - 1].strip()[:200], target=target))
+                continue
             mapped = _mapped(name, value)
             if mapped:
-                out.append(Setting(mapped[0], name, mapped[1], "command", rel, ln, lines[ln - 1].strip()[:200],
-                                   target=target))
+                setting = Setting(mapped[0], name, mapped[1], "command", rel, ln,
+                                  lines[ln - 1].strip()[:200], target=target)
+                out.append(setting)
+                if mixed and name == "--lr" and overrides is not None:
+                    overrides.append(setting)
     return out
 
 
@@ -378,6 +419,9 @@ def _repo_files(root: Path) -> Iterator[Path]:
 def extract_repo(root: Path, excludes: list[str] | None = None) -> list[Setting]:
     excludes = excludes or []
     settings: list[Setting] = []
+    parsers: dict[str, Declaration | str] = {}
+    base_commands: list[Setting] = []
+    overrides: list[Setting] = []
     for path in sorted(_repo_files(root)):
         if not path.is_file() or path.is_symlink():
             continue
@@ -403,11 +447,29 @@ def extract_repo(root: Path, excludes: list[str] | None = None) -> list[Setting]
             src = path.read_text(errors="replace")
         r = str(rel)
         if suffix == ".py":
-            settings.extend(_python_settings(r, src))
+            settings.extend(_python_settings(r, src, parsers))
         elif suffix in (".yaml", ".yml"):
             settings.extend(_yaml_settings(r, src))
         elif suffix == ".json":
             settings.extend(_json_settings(r, src))
         else:
-            settings.extend(_command_settings(r, src))
+            settings.extend(_command_settings(r, src, base_commands, overrides))
+
+    # Resolve after the walk: README often sorts before its launch target.
+    seen_defaults = set()
+    for command in [*base_commands, *overrides]:
+        script = (command.target or "").removeprefix("./")
+        parser = parsers.get(script)
+        source = parser if isinstance(parser, str) else script
+        declaration = parsers.get(source)
+        if not isinstance(declaration, Declaration) or (script == source and not declaration.direct):
+            continue
+        if command.name == "--lr":
+            command.absolute_override = True
+            continue
+        settings.append(command)
+        if declaration.default is not None and source not in seen_defaults:
+            settings.append(Setting("learning_rate", "--blr", declaration.default, "argparse_default",
+                                    source, declaration.line, declaration.text))
+            seen_defaults.add(source)
     return settings
