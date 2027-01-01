@@ -30,8 +30,15 @@ def floor_label(text: str, phrase: str) -> bool:
 
 
 def floor_context(text: str) -> bool:
-    return bool(re.search(r"disabled|not used|epochs?|steps?|warm[- ]?up|schedule|%", text, re.I))
+    # A nominal or relative value is not an absolute floor. Check each
+    # column/group separately so a valid absolute sibling is not discarded.
+    return bool(re.search(
+        r"\b(?:disabled|not used|if|unless|when|only|conditional|ablation|nominal|"
+        r"epochs?|steps?|warm[-\s]?up|schedule|ratio|fraction|proportion|relative|"
+        r"normalized|percent(?:age)?|(?:of|to)\s+(?:the\s+)?(?:peak|initial|base)\s+(?:lr|learning rate))\b|%",
+        text, re.I))
 
 
-def floor_assignment(cell: str, m: re.Match, n: Num) -> bool:
-    return not (cell[:m.start()].strip() or n.pct or cell[m.end() + n.end:].strip())
+def floor_assignment(cell: str, m: re.Match, n: Num, context: str) -> bool:
+    return not (floor_context(context) or cell[:m.start()].strip() or n.pct
+                or cell[m.end() + n.end:].strip())
