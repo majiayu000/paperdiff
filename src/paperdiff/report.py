@@ -26,7 +26,7 @@ DISCLAIMER = (
 
 TITLES = {
     "conflict": "Conflicts — the code sets a different value",
-    "ambiguous": "Ambiguous — several values, or the paper value is overridden",
+    "ambiguous": "Ambiguous — uncertain values, overrides or units",
     "missing_in_code": "Missing in code — stated in the paper, not found in the code",
     "missing_in_paper": "Missing in paper — set in the code, never mentioned in the paper",
     "match": "Matches",
@@ -135,8 +135,13 @@ def to_markdown(paper: Paper, repo: RepoSource, findings: list[Finding], generat
                     out.append(f"  - Section: {f.claim.section}")
                 out.append(f"  - Context: \"{_esc(f.claim.context)}\"")
             if f.candidates:
-                out.append(f"- **Code** (highest precedence first; likely effective: "
-                           f"{', '.join(fmt(v) for v in f.effective)}):")
+                if f.category == "ambiguous" and any(
+                    s.accumulation_line is not None and s.priority == f.candidates[0].priority for s in f.candidates
+                ):
+                    out.append("- **Code** (highest precedence first; effective batch size unknown):")
+                else:
+                    out.append(f"- **Code** (highest precedence first; likely effective: "
+                               f"{', '.join(fmt(v) for v in f.effective)}):")
                 for s in f.candidates[:MAX_CANDIDATES]:
                     out.append(f"  - {fmt(s.value)} — {s.source} `{s.name}` at {_permalink(repo, s.loc)}: "
                                f"`{_esc(s.text)}`")

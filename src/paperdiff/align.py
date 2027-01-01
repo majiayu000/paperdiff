@@ -194,6 +194,13 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
                        note="not set in the files this section points to")
     cands, effective = _top(cands)
     top_p = cands[0].priority
+    if claim.key == "batch_size":
+        for c in cands:
+            if c.priority == top_p and c.accumulation_line is not None:
+                return Finding("ambiguous", claim.key, claim, cands, effective, scope,
+                               f"batch_size at {c.loc} may be a micro-batch: gradient_accumulation_steps "
+                               f"exceeds one at {c.file}:{c.accumulation_line}. Check the effective batch "
+                               "per optimizer update before comparing with the paper.")
     in_top = any(equal(v, claim.value) for v in effective)
     multi = len(claim.values) > 1
 
