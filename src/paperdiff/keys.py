@@ -30,8 +30,10 @@ def _one_minus(v: float) -> float:
 
 
 KEYS: list[Key] = [
-    Key("learning_rate", "float", r"learning[- ]rates?|\blr\b(?!\s*\()",
+    Key("learning_rate", "float", r"learning[-\s]+rates?|\blr\b(?!\s*\()",
         code_names=("lr", "learning_rate", "base_lr", "init_lr", "max_lr", "peak_lr", "lr_max"), core=True),
+    Key("min_learning_rate", "float", r"\bmin(?:imum)?(?:[-\s]+|\\?_)(?:learning[-\s]+rate|lr)\b",
+        code_names=("min_lr", "min_learning_rate"), core=True),
     Key("batch_size", "int", r"(?:mini-?)?batch[- ]?sizes?",
         code_names=("batch_size", "bs", "train_batch_size", "per_device_train_batch_size", "train_bs",
                     "global_batch_size", "total_batch_size", "batchsize", "batch_size_per_gpu"), core=True),

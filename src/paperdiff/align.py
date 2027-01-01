@@ -245,7 +245,7 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
     return Finding("conflict", claim.key, claim, cands, effective, scope)
 
 
-CORE_GROUPS = [("learning_rate",), ("batch_size",), ("epochs", "train_steps"), ("seed",), ("optimizer",)]
+CORE_GROUPS = [("learning_rate",), ("min_learning_rate",), ("batch_size",), ("epochs", "train_steps"), ("seed",), ("optimizer",)]
 
 
 def align(paper: Paper, settings: list[Setting]) -> list[Finding]:

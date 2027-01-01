@@ -83,6 +83,8 @@ def _mapped(name: str, value: object) -> tuple[str, float | str | bool | None] |
         v = key.code_transforms[leaf](v)
     if key.kind in ("int", "float") and (not isinstance(v, float) or not math.isfinite(v)):
         return None
+    if key.name == "min_learning_rate" and (v < 0 or "%" in str(value)):
+        return None  # Ignore negative sentinels and relative floors.
     if key.kind == "str" and not isinstance(v, str):
         return None
     return key.name, v
