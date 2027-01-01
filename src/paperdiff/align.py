@@ -134,6 +134,54 @@ def classify(claim: Claim, settings: list[Setting], units: dict[str, bool] | Non
     return _classify(claim, pairs, units, owned or set(), stop)
 
 
+def _batch_unit_note(claim: Claim, cands: list[Setting]) -> str:
+    """Only flag positive evidence of different or unresolved batch units.
+
+    Keep legacy comparison of unqualified batch sizes (including global aliases)
+    unless explicit per-device or paper-side units indicate a possible mismatch.
+    Never calculate an effective batch from guessed device counts or accumulation.
+    """
+    label = r"batch[-_ ]sizes?"
+    local = r"per[-_ ](?:gpu|device)"
+    paper_units = set()
+    if re.search(rf"\b(?:global|total|effective)[-_ ]{label}\b", claim.context, re.I):
+        paper_units.add("global")
+    if re.search(rf"\b(?:{local}[-_ ]{label}|{label}\s+{local})\b", claim.context, re.I):
+        paper_units.add("per-device")
+    top_units = set()
+    hints = set()
+    for setting in cands:
+        if setting.priority != cands[0].priority:
+            break
+        name = setting.name.strip("-").rsplit(".", 1)[-1].replace("-", "_").lower()
+        if name in ("global_batch_size", "total_batch_size"):
+            top_units.add("global")
+        elif name == "per_device_train_batch_size":
+            top_units.add("per-device")
+        else:
+            # A launcher may delegate to a different script; an explicit help
+            # declaration for this identifier is reason for caution, not proof
+            # that its value is globally comparable.
+            evidence = [s.batch_unit_hint for s in cands if s.batch_unit_hint and
+                        s.name.strip("-").rsplit(".", 1)[-1].replace("-", "_").lower() == name]
+            if evidence:
+                top_units.update(unit for unit, _ in evidence)
+                hints.update(loc for _, loc in evidence)
+            else:
+                top_units.add("unspecified")
+    if len(paper_units) == 1 and paper_units == top_units and not hints:
+        return ""
+    if not paper_units and top_units in ({"global"}, {"unspecified"}):
+        return ""
+    paper_unit = ", ".join(sorted(paper_units)) or "unspecified"
+    code_unit = ", ".join(sorted(top_units))
+    note = f"batch size units may differ (paper: {paper_unit}; code: {code_unit})"
+    if hints:
+        note += f"; code help at {', '.join(sorted(hints))}"
+    return note + "; the tool cannot establish a comparable effective batch size"
+
+
+
 def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], owned: set[str],
               stop: set[str]) -> Finding:
     if not pairs:
@@ -144,6 +192,8 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
                        note="not set in the files this section points to")
     cands, effective = _top(cands)
     top_p = cands[0].priority
+    if claim.key == "batch_size" and (note := _batch_unit_note(claim, cands)):
+        return Finding("ambiguous", claim.key, claim, cands, effective, scope, note)
     in_top = any(equal(v, claim.value) for v in effective)
     multi = len(claim.values) > 1
 

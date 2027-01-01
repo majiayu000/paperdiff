@@ -48,6 +48,7 @@ class Setting:
     line: int
     text: str  # the source line, trimmed
     target: str | None = None  # for commands: the script they launch
+    batch_unit_hint: tuple[str, str] | None = None  # explicit argparse help unit and location
 
     @property
     def loc(self) -> str:
@@ -62,6 +63,8 @@ class Setting:
              "text": self.text}
         if self.target:
             d["target"] = self.target
+        if self.batch_unit_hint:
+            d["batch_unit_hint"] = {"unit": self.batch_unit_hint[0], "loc": self.batch_unit_hint[1]}
         return d
 
 
@@ -148,7 +151,13 @@ def _python_settings(rel: str, src: str) -> list[Setting]:
                 longs = [o for o in opts if o.startswith("--")] or opts
                 default = next((k.value for k in node.keywords if k.arg == "default"), None)
                 if longs and default is not None:
+                    before = len(out)
                     add(longs[0], _literal(default), "argparse_default", default)
+                    if len(out) > before and out[-1].key == "batch_size":
+                        help_node = next((k.value for k in node.keywords if k.arg == "help"), None)
+                        if isinstance(help_node, ast.Constant) and isinstance(help_node.value, str):
+                            if re.match(r"\s*batch[- ]size\s+per[- ](?:gpu|device)\b", help_node.value, re.I):
+                                out[-1].batch_unit_hint = ("per-device", f"{rel}:{help_node.lineno}")
             elif fname.startswith("DEFINE_") and node.args:
                 first = node.args[0]
                 if isinstance(first, ast.Constant) and isinstance(first.value, str):
