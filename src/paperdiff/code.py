@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from .keys import key_for_code_name
+from .keys import code_leaf, key_for_code_name
 from .values import parse_scalar
 
 # Higher wins when guessing which value is in effect (docs/design.md §4).
@@ -70,7 +70,7 @@ def _mapped(name: str, value: object) -> tuple[str, float | str | bool | None] |
     if key is None:
         return None
     v = parse_scalar(value)
-    leaf = name.strip("-").rsplit(".", 1)[-1].replace("-", "_").lower()
+    leaf = code_leaf(name)
     if isinstance(v, float) and leaf in key.code_transforms:
         v = key.code_transforms[leaf](v)
     if key.kind in ("int", "float") and (not isinstance(v, float) or not math.isfinite(v)):
@@ -375,6 +375,15 @@ def _repo_files(root: Path) -> Iterator[Path]:
         yield from (folder / name for name in files)
 
 
+def _evaluation_batch(s: Setting) -> bool:
+    # Evaluation scripts can use exactly the same per-GPU option as training.
+    if s.key != "batch_size" or code_leaf(s.name) != "batch_size_per_gpu":
+        return False
+    scope = f"{s.file} {s.target or ''} {s.name.rpartition('.')[0]}"
+    return bool(re.search(r"(?<![a-z0-9])(?:eval|evaluate|evaluation|val|validation|test|inference)(?![a-z0-9])",
+                          scope, re.I))
+
+
 def extract_repo(root: Path, excludes: list[str] | None = None) -> list[Setting]:
     excludes = excludes or []
     settings: list[Setting] = []
@@ -410,4 +419,4 @@ def extract_repo(root: Path, excludes: list[str] | None = None) -> list[Setting]
             settings.extend(_json_settings(r, src))
         else:
             settings.extend(_command_settings(r, src))
-    return settings
+    return [s for s in settings if not _evaluation_batch(s)]

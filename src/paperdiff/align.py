@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 from .code import Setting
-from .keys import KEYS
+from .keys import KEYS, KEYS_BY_NAME, code_leaf
 from .paper import Claim, Paper, mentions
 from .values import equal, fmt
 
@@ -106,6 +106,26 @@ def _scope(claim: Claim, cands: list[_Candidate], units: dict[str, bool], owned:
     return [c for c, _ in cands], None
 
 
+def _uncertain_gpu_batch(claim: Claim, cands: list[Setting]) -> bool:
+    # Equal numbers at the same priority can hide mixed units in effective.
+    names = {code_leaf(s.name) for s in cands if s.priority == cands[0].priority}
+    if "batch_size_per_gpu" not in names:
+        return False
+    if not names <= {"batch_size_per_gpu", "per_device_train_batch_size"}:
+        return True
+
+    # A qualifier elsewhere in a sentence is not evidence for this claim.
+    label = KEYS_BY_NAME["batch_size"].phrase
+    local = r"per[- ](?:gpu|device)"
+    text = claim.context
+    if len(re.findall(label, text, re.I)) != 1 or text.endswith("..."):
+        return True
+    if re.search(r"\b(?:global|effective|total|not)\b", text, re.I):
+        return True
+    value = rf"(?: (?:of |is )?{re.escape(claim.raw)})?"
+    return not re.search(rf"\b(?:{local}[- ]{label}|{label}{value} {local})\b", text, re.I)
+
+
 def _top(cands: list[Setting]) -> tuple[list[Setting], list[object]]:
     cands = sorted(cands, key=lambda s: -s.priority)
     if not cands:
@@ -152,6 +172,10 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
     top_p = cands[0].priority
     in_top = any(equal(v, claim.value) for v in effective)
     multi = len(claim.values) > 1
+
+    if claim.key == "batch_size" and _uncertain_gpu_batch(claim, cands):
+        return Finding("ambiguous", claim.key, claim, cands, effective, scope,
+                       "batch_size_per_gpu is per-device; the paper and top settings must all specify that unit")
 
     if in_top and not multi and len(effective) == 1:
         return Finding("match", claim.key, claim, cands, effective, scope)
