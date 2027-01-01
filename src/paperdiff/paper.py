@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .layer_decay import layer_decay_assignment, layer_decay_scalar
 from .keys import KEYS, KEYS_BY_NAME, PHRASES, Key, key_for_symbol
+from .minimum_rate import floor_assignment, floor_context, floor_label, floor_statement, qualified_lr
 from .values import Num, clean_latex, find_numbers
 
 COMMENT_RE = re.compile(r"(?<!\\)%.*$")
@@ -408,6 +409,8 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
             if not starts_sentence():
                 continue
         for m in rx.finditer(sent):
+            if key.name == "learning_rate" and qualified_lr(sent, m.start()):
+                continue
             if key.kind == "str":
                 add(key.name, m.group(0), m.start())
                 continue
@@ -457,6 +460,8 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
             n = nums[0]
             if not _plausible(key, n, window):
                 continue
+            if key.name == "min_learning_rate" and (not starts_sentence() or not floor_statement(sent, m, n)):
+                continue
             listed = LIST_AFTER.match(window[n.end:])
             if listed:  # "values of the learning rate: 0.0001, 0.00025, 0.0005": a sweep, not one setting
                 vals = [n.value] + [x.value for x in find_numbers(listed.group(0))]
@@ -491,7 +496,9 @@ def _is_number_cell(text: str) -> bool:
     return len(nums) == 1 and nums[0].start == 0 and nums[0].end == len(text)
 
 
-def _wrong_warmup_unit(key: Key, text: str) -> bool:
+def _invalid_setting_context(key: Key, text: str) -> bool:
+    if key.name == "min_learning_rate":
+        return floor_context(text)
     # A contradictory unit in the label, column header or value rules out comparison.
     if key.name == "warmup_steps":
         return bool(re.search(r"epochs?\b", text, re.I))
@@ -516,12 +523,16 @@ def _param_key(cell_raw: str) -> Key | None:
     best: tuple[int, int, Key] | None = None
     for key, rx in PHRASES:
         m = rx.search(text)
+        if key.name == "learning_rate" and m and qualified_lr(text, m.start()):
+            continue
         if m and (best is None or (m.start(), -len(m.group(0))) < (best[0], -best[1])):
             best = (m.start(), len(m.group(0)), key)
     if best is None:
         return None
     key = best[2]
-    if _wrong_warmup_unit(key, text):
+    if key.name == "min_learning_rate" and not floor_label(text, key.phrase):
+        return None
+    if _invalid_setting_context(key, text):
         return None
     if key.number_before and not re.match(
         r"^\W*(?:#\s*|num(?:ber)?\.? (?:of )?|total )?(?:training )?(?:" + key.phrase + r")", text, re.I
@@ -552,9 +563,11 @@ def _assignment_claims(cells, texts, header, group, rows_joined: _Joined, sectio
             col = " / ".join(x for x in (group, col) if x) or None
             ln = rows_joined.line_at(cpos)
             for key in sorted((k for k in keys.values() if k.kind != "str"), key=lambda k: k.name):
-                if header and j < len(header) and _wrong_warmup_unit(key, header[j]):
+                if header and j < len(header) and _invalid_setting_context(key, header[j]):
                     continue
                 if key.name == "drop_path" and not _drop_path_assignment(cell, m):
+                    continue
+                if key.name == "min_learning_rate" and not floor_assignment(cell, m, nums[0], " / ".join([col or "", *texts[:min(j, 2)]])):
                     continue
                 # Every claim in this row cites the same immutable text.
                 if context is None:
@@ -638,7 +651,7 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
         # setting names. Keep the header instead of treating it as a data row.
         if (header is None and idx == 1
                 and re.search(r"\b(?:(?:hyper)?parameters?|settings?|config)$", texts[0], re.I)
-                and re.fullmatch(r"epochs?|steps?|iterations?|updates?", texts[1], re.I)
+                and (re.fullmatch(r"epochs?|steps?|iterations?|updates?", texts[1], re.I) or floor_context(texts[1]))
                 and not any(find_numbers(t) for t in texts[2:])):
             header = texts
             continue
@@ -655,10 +668,10 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
         context = None
         for j in range(idx + 1, len(cells)):
             cpos, _, cell = cells[j]
-            if not cell or _wrong_warmup_unit(key, cell):
+            if not cell or _invalid_setting_context(key, cell):
                 continue
             col = header[j] if header and j < len(header) and header[j] else None
-            if col and _wrong_warmup_unit(key, col):
+            if _invalid_setting_context(key, f"{row_group} / {col or ''}" if key.name == "min_learning_rate" else col or ""):
                 continue
             col = " / ".join(x for x in (row_group, col) if x) or None
             ln = rows_joined.line_at(cpos)
@@ -674,6 +687,8 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
                 continue
             nums = find_numbers(cell)
             if not nums:
+                continue
+            if key.name == "min_learning_rate" and (nums[0].pct or not _is_number_cell(cell)):
                 continue
             if key.name == "drop_path" and not _drop_path_scalar(cell, nums):
                 continue
@@ -778,7 +793,8 @@ def mentions(paper: Paper, key_name: str) -> bool:
     """Whether the paper mentions a setting at all, even without a value we could parse."""
     key = KEYS_BY_NAME[key_name]
     flags = 0 if key.name == "optimizer" else re.I
-    return re.search(key.phrase, paper.text_blob, flags) is not None
+    return any(key_name != "learning_rate" or not qualified_lr(paper.text_blob, m.start())
+               for m in re.finditer(key.phrase, paper.text_blob, flags))
 
 
 __all__ = ["Claim", "Paper", "Line", "KEYS", "load_paper", "extract", "mentions"]
