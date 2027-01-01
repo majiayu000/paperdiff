@@ -444,8 +444,9 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
                     elif ablation:
                         claims[-1].step_scope = "ablation"
                 continue
-            if key.name == "warmup_steps":
-                continue  # Counted above using the original source offsets.
+            # Step durations are counted above. Only explicit table labels specify warmup epochs.
+            if key.name in ("warmup_steps", "warmup_epochs"):
+                continue
             window = sent[m.end():m.end() + WINDOW_AFTER]
             nums = [x for x in find_numbers(window) if not UNIT_AFTER.match(window[x.end:])
                     and not DURATION_AFTER.match(window[x.end:])]
@@ -488,6 +489,15 @@ def _is_number_cell(text: str) -> bool:
     return len(nums) == 1 and nums[0].start == 0 and nums[0].end == len(text)
 
 
+def _wrong_warmup_unit(key: Key, text: str) -> bool:
+    # Check both label and value: a conflicting unit in either rules out a comparison.
+    if key.name == "warmup_steps":
+        return bool(re.search(r"epochs?\b", text, re.I))
+    if key.name == "warmup_epochs":
+        return bool(re.search(r"%|\b(?:steps?|iterations?|updates?)\b", text, re.I))
+    return False
+
+
 def _param_key(cell_raw: str) -> Key | None:
     """The setting a row is about, if this cell names one ("Batch Size", "# Epochs", "LoRA $\\alpha$")."""
     text = clean_latex(RULES_RE.sub(" ", cell_raw)).strip()
@@ -503,6 +513,8 @@ def _param_key(cell_raw: str) -> Key | None:
     if best is None:
         return None
     key = best[2]
+    if _wrong_warmup_unit(key, text):
+        return None
     if key.number_before and not re.match(
         r"^\W*(?:#\s*|num(?:ber)?\.? (?:of )?|total )?(?:training )?(?:" + key.phrase + r")", text, re.I
     ):
@@ -580,7 +592,7 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
         context = None
         for j in range(idx + 1, len(cells)):
             cpos, _, cell = cells[j]
-            if not cell:
+            if not cell or _wrong_warmup_unit(key, cell):
                 continue
             col = header[j] if header and j < len(header) and header[j] else None
             col = " / ".join(x for x in (row_group, col) if x) or None

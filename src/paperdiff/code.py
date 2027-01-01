@@ -71,6 +71,8 @@ def _mapped(name: str, value: object) -> tuple[str, float | str | bool | None] |
     key = key_for_code_name(name)
     if key is None:
         return None
+    if key.name == "warmup_epochs" and isinstance(value, str) and "%" in value:
+        return None  # parse_scalar would turn a percentage into a fractional epoch.
     v = parse_scalar(value)
     leaf = code_leaf(name)
     if isinstance(v, float) and leaf in key.code_transforms:
