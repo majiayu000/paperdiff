@@ -46,6 +46,8 @@ KEYS: list[Key] = [
     Key("warmup_steps", "int", r"warm[- ]?up",
         code_names=("warmup_steps", "num_warmup_steps", "warmup", "warmup_iters", "lr_warmup_steps",
                     "warmup_updates", "num_warmup")),
+    Key("warmup_epochs", "int", r"\bwarm[- ]?up[-_ ]+epochs?\b",
+        code_names=("warmup_epochs",)),
     Key("weight_decay", "float", r"weight[- ]decay|\bL2 (?:regularization|penalty)",
         code_names=("weight_decay", "wd", "l2", "l2_reg", "weight_decay_rate")),
     Key("dropout", "float", r"dropout(?: rate| probability| ratio)?",
