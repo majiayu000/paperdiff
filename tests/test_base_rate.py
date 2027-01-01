@@ -114,3 +114,20 @@ def test_unproven_parser_or_command(tmp_path, script, command):
     row = check(tmp_path, command, train=script)
     assert row["category"] == "missing_in_code"
     assert row["code"] == []
+
+
+@pytest.mark.parametrize("flag", ["--lr", "--learning-rate", "--learning_rate"])
+@pytest.mark.parametrize("target", ["train.py", "wrapper.py"])
+def test_mixed_absolute_rate_aliases(tmp_path, flag, target):
+    command = f"{target} --blr 5e-4 {flag}=0.001"
+    row = check(tmp_path, command, train=TRAIN.replace("--lr", flag))
+    assert row["category"] == "missing_in_code"
+    assert row["code"] == []
+
+
+@pytest.mark.parametrize("binding", ["def other(): pass\nmain = other", "import other as main"])
+def test_rebound_wrapper_entry(tmp_path, binding):
+    (tmp_path / "train.py").write_text(TRAIN)
+    (tmp_path / "wrapper.py").write_text(WRAPPER.replace("if __name__", binding + "\nif __name__"))
+    (tmp_path / "run.sh").write_text("python wrapper.py --blr 0.001\n")
+    assert not extract_repo(tmp_path)

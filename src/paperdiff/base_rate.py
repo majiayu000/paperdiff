@@ -138,6 +138,8 @@ def _parent(tree: ast.Module) -> str | None:
     """One local module, one factory call, one inherited parser, returned parse result."""
     match _entry(tree):
         case [ast.Expr(ast.Call(ast.Name("main"), [], []))]:
+            if _rebound(tree, "main", factory=True):
+                return None
             entry = _body(tree, "main")
         case other:
             entry = other

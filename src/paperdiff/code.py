@@ -36,6 +36,7 @@ OPTIMIZER_KWARGS = {"lr": "learning_rate", "learning_rate": "learning_rate", "we
                     "weight_decay_rate": "weight_decay", "momentum": "momentum", "eps": "adam_epsilon",
                     "epsilon": "adam_epsilon"}
 SEED_CALLS = {"manual_seed", "manual_seed_all", "seed", "set_seed", "seed_everything", "set_random_seed"}
+ABSOLUTE_RATE_FLAGS = {"--lr", "--learning-rate", "--learning_rate"}
 LAUNCHERS = re.compile(r"(?:^|\s|/)(?:python[\d.]*|torchrun|accelerate|deepspeed|horovodrun|mpirun|srun)\b")
 
 
@@ -364,7 +365,7 @@ def _command_settings(rel: str, src: str, base_commands: list[Setting] | None = 
         if target is None and "-m" in tokens and tokens.index("-m") + 1 < len(tokens):
             target = tokens[tokens.index("-m") + 1]
         flags = _base_flags(tokens, target) if valid_shell and "--blr" in cmd else set()
-        mixed = flags & {"--lr", "--learning-rate", "--learning_rate", "--base_lr", "--base-lr"}
+        mixed = flags & (ABSOLUTE_RATE_FLAGS | {"--base_lr", "--base-lr"})
         base_only = flags and not mixed
         i = 0
         while i < len(tokens):
@@ -395,7 +396,7 @@ def _command_settings(rel: str, src: str, base_commands: list[Setting] | None = 
                 setting = Setting(mapped[0], name, mapped[1], "command", rel, ln,
                                   lines[ln - 1].strip()[:200], target=target)
                 out.append(setting)
-                if mixed and name == "--lr" and overrides is not None:
+                if mixed and name in ABSOLUTE_RATE_FLAGS and overrides is not None:
                     overrides.append(setting)
     return out
 
@@ -464,7 +465,7 @@ def extract_repo(root: Path, excludes: list[str] | None = None) -> list[Setting]
         declaration = parsers.get(source)
         if not isinstance(declaration, Declaration) or (script == source and not declaration.direct):
             continue
-        if command.name == "--lr":
+        if command.name in ABSOLUTE_RATE_FLAGS:
             command.absolute_override = True
             continue
         settings.append(command)
