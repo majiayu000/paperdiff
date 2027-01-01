@@ -68,6 +68,17 @@ ABLATION_BUDGET = re.compile(
     r"(?:\s+with\s+[^.;:!?]+)?\.?\}?\s*", re.I,
 )
 NON_TRAINING = re.compile(r"\b(?:evaluation|validation|inference|sampling|test)\b", re.I)
+# "Max grad norm" alone can be a logged statistic. Only take the explicit
+# threshold in a settings sentence, never an adjacent Adam or dropout value.
+MAX_GRAD_NORM = re.compile(
+    r"\s*(?:\\begin\{document\}\s*)?we\s+(?:also\s+)?use\s+"
+    rf"(?:Adam\s+beta2\s+of\s+{RATIO_PART},\s+)?"
+    rf"(?:a\s+)?max\s+grad\s+norm\s+of\s+(?P<threshold>{RATIO_PART})"
+    rf"(?:\s+and\s+LoRA\s+dropout\s+of\s+{RATIO_PART}"
+    rf"(?:\s+for\s+models\s+up\s+to\s+\d+B\s+and\s+{RATIO_PART}"
+    r"\s+for\s+\d+B\s+and\s+\d+B\s+models)?)?\.?\s*",
+    re.I,
+)
 WINDOW_AFTER = 80
 WINDOW_BEFORE = 40
 
@@ -360,6 +371,13 @@ def _claims_from_sentence(sent: str, offset: int, joined: _Joined, section: str)
         while previous and joined.text[previous - 1].isspace():
             previous -= 1
         return not previous or joined.text[previous - 1] == "."
+
+    threshold = MAX_GRAD_NORM.fullmatch(sent)
+    if (threshold and starts_sentence() and not NON_TRAINING.search(section)
+            and not re.search(r"\b(?:related|previous|prior) work\b", section, re.I)):
+        num, = find_numbers(threshold.group("threshold"))
+        if 0 < num.value < float("inf"):
+            add("grad_clip", num, threshold.start("threshold"))
 
     endpoint = None
     if "stop" in sent.lower():
