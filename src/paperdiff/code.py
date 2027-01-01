@@ -199,6 +199,16 @@ def _python_settings(rel: str, src: str) -> list[Setting]:
 # ---------------------------------------------------------------- YAML / JSON
 
 
+def _mapped_config(path: str, value: object) -> tuple[str, float | str | bool | None] | None:
+    # Accept only explicit step counts for this alias, not percentages or
+    # expressions. Keep the original path on Setting for the report.
+    if path.rsplit(".", 1)[-1] == "warm_up_steps":
+        if not re.fullmatch(r"[0-9]+", str(value).strip()):
+            return None
+        return _mapped("warmup_steps", value)
+    return _mapped(path, value)
+
+
 def _yaml_settings(rel: str, src: str) -> list[Setting]:
     # Compose nodes rather than constructing values so each effective scalar
     # still points to its original declaration (even through an alias).
@@ -219,7 +229,7 @@ def _yaml_settings(rel: str, src: str) -> list[Setting]:
             for key, value in effective.items():
                 walk(value, f"{path}.{key}" if path else key)
         elif isinstance(node, yaml.ScalarNode) and path:
-            mapped = _mapped(path, node.value)
+            mapped = _mapped_config(path, node.value)
             if mapped:
                 ln = node.start_mark.line + 1
                 out.append(Setting(mapped[0], path, mapped[1], "config", rel, ln, lines[ln - 1].strip()[:200]))
@@ -252,7 +262,7 @@ def _json_settings(rel: str, src: str) -> list[Setting]:
             for k, v in obj.items():
                 walk(v, f"{path}.{k}" if path else str(k))
         elif path and not isinstance(obj, (list, dict)):
-            mapped = _mapped(path, obj)
+            mapped = _mapped_config(path, obj)
             if mapped:
                 leaf = path.rsplit(".", 1)[-1]
                 if leaf not in leaf_lines:
