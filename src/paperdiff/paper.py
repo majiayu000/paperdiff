@@ -7,6 +7,7 @@ from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .layer_decay import layer_decay_assignment, layer_decay_scalar
 from .keys import KEYS, KEYS_BY_NAME, PHRASES, Key, key_for_symbol
 from .values import Num, clean_latex, find_numbers
 
@@ -502,6 +503,12 @@ def _wrong_warmup_unit(key: Key, text: str) -> bool:
 def _param_key(cell_raw: str) -> Key | None:
     """The setting a row is about, if this cell names one ("Batch Size", "# Epochs", "LoRA $\\alpha$")."""
     text = clean_latex(RULES_RE.sub(" ", cell_raw)).strip()
+    # A layer-wise LR label contains both "layer" and "lr". Only a complete
+    # coefficient label qualifies; never fall back to depth or the base rate.
+    if re.search(r"\blayer[- ]?wise\s+(?:lr|learning)\b", text, re.I):
+        label = _strip_cell(CITE_RE.sub("", cell_raw))
+        key = KEYS_BY_NAME["layer_decay"]
+        return key if re.fullmatch(key.phrase, label, re.I) else None
     if not text or len(_strip_cell(cell_raw)) > 40 or re.search(r"ratio|proportion|fraction", text, re.I):
         return None
     if find_numbers(text):  # "LoRA r = 8" labels a configuration in a results table, not a setting row
@@ -532,12 +539,15 @@ def _assignment_claims(cells, texts, header, group, rows_joined: _Joined, sectio
     context = None
     for j, (cpos, raw, _) in enumerate(cells):
         cell = clean_latex(raw)
-        for m in ASSIGN_CHAIN_RE.finditer(cell):
+        assignments = list(ASSIGN_CHAIN_RE.finditer(cell))
+        for i, m in enumerate(assignments):
             nums = find_numbers(cell[m.end():])
             if not nums or nums[0].start != 0:
                 continue
             keys = {k.name: k for sym in re.split(r"\s*=\s*", m.group(1)) if sym.strip()
                     and (k := key_for_symbol(sym)) is not None}
+            if "layer_decay" in keys and not layer_decay_assignment(cell, assignments, i):
+                del keys["layer_decay"]
             col = header[j] if header and j < len(header) and header[j] else None
             col = " / ".join(x for x in (group, col) if x) or None
             ln = rows_joined.line_at(cpos)
@@ -659,6 +669,8 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
                         context = " | ".join(t for t in texts if t)
                     claims.append(Claim(key.name, vals[0], cell, ln.loc, ln.file, ln.line, section,
                                         context, "table", values=vals, column=col))
+                continue
+            if key.name == "layer_decay" and not layer_decay_scalar(cell):
                 continue
             nums = find_numbers(cell)
             if not nums:
