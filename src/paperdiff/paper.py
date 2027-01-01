@@ -491,7 +491,7 @@ def _is_number_cell(text: str) -> bool:
 
 
 def _wrong_warmup_unit(key: Key, text: str) -> bool:
-    # Check both label and value: a conflicting unit in either rules out a comparison.
+    # A contradictory unit in the label, column header or value rules out comparison.
     if key.name == "warmup_steps":
         return bool(re.search(r"epochs?\b", text, re.I))
     if key.name == "warmup_epochs":
@@ -542,6 +542,8 @@ def _assignment_claims(cells, texts, header, group, rows_joined: _Joined, sectio
             col = " / ".join(x for x in (group, col) if x) or None
             ln = rows_joined.line_at(cpos)
             for key in sorted((k for k in keys.values() if k.kind != "str"), key=lambda k: k.name):
+                if header and j < len(header) and _wrong_warmup_unit(key, header[j]):
+                    continue
                 # Every claim in this row cites the same immutable text.
                 if context is None:
                     context = " | ".join(t for t in texts if t)
@@ -580,6 +582,14 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
         if len(texts) < 2:
             continue
         idx = next((i for i in (0, 1) if i < len(cells) and _param_key(cells[i][1])), None)
+        # Bare unit headings like "Setting & Steps & Epochs" also look like
+        # setting names. Keep the header instead of treating it as a data row.
+        if (header is None and idx == 1
+                and re.search(r"\b(?:(?:hyper)?parameters?|settings?|config)$", texts[0], re.I)
+                and re.fullmatch(r"epochs?|steps?|iterations?|updates?", texts[1], re.I)
+                and not any(find_numbers(t) for t in texts[2:])):
+            header = texts
+            continue
         if idx is None:
             found = _assignment_claims(cells, texts, header, group, rows_joined, section)
             claims.extend(found)
@@ -596,6 +606,8 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
             if not cell or _wrong_warmup_unit(key, cell):
                 continue
             col = header[j] if header and j < len(header) and header[j] else None
+            if col and _wrong_warmup_unit(key, col):
+                continue
             col = " / ".join(x for x in (row_group, col) if x) or None
             ln = rows_joined.line_at(cpos)
             if key.kind == "str":
