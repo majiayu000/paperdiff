@@ -56,6 +56,13 @@ def _unit(s: Setting) -> str:
     return re.sub(r"[^a-z0-9]", "", f"{s.target or ''} {s.file}".lower())
 
 
+def _levels(claim: Claim) -> list[str]:
+    levels = [p for p in claim.section.removeprefix("Appendix: ").split(" > ") if p]
+    if claim.column:
+        levels += claim.column.split(" / ")
+    return levels
+
+
 def _scope_units(claim: Claim, units: dict[str, bool], cand_units: set[str] | None = None,
                  stop: set[str] = SCOPE_STOPWORDS) -> tuple[set[str], list[str]]:
     """Narrow to the files an experiment probably uses, from general (section) to specific (table column).
@@ -65,11 +72,8 @@ def _scope_units(claim: Claim, units: dict[str, bool], cand_units: set[str] | No
     those files actually set the key being checked.
     """
     allowed = set(units)
-    levels = [p for p in claim.section.removeprefix("Appendix: ").split(" > ") if p]
-    if claim.column:
-        levels += claim.column.split(" / ")
     used: list[str] = []
-    for level in levels:
+    for level in _levels(claim):
         toks = _tokens(level, stop)
         if not toks:
             continue
@@ -89,9 +93,56 @@ def _scope_units(claim: Claim, units: dict[str, bool], cand_units: set[str] | No
 _Candidate = tuple[Setting, str]  # setting and its normalized scope unit
 
 
+# Full words only: e.g. "pretrained" may describe weights used in either run.
+_EPOCH_STAGE = re.compile(r"(?<![a-z0-9])(?:(pre)[_ -]?train(?:ing)?|fine[_ -]?tun(?:e|ing))(?![a-z0-9])", re.I)
+_STAGE_WORDS = {"pretrain", "pretraining", "finetune", "finetuning", "tune"}
+
+
+def _stages(text: str) -> set[str]:
+    return {"pretrain" if m[1] else "finetune" for m in _EPOCH_STAGE.finditer(text)}
+
+
+def _claim_stages(claim: Claim) -> set[str]:
+    # Joint headings introduce both phases; an explicit child/column
+    # can narrow that scope. Opposing single-phase labels, however,
+    # cannot safely be resolved by picking the innermost one.
+    levels = [_stages(level) for level in _levels(claim)]
+    specific = set().union(*(stage for stage in levels if len(stage) == 1))
+    return specific or set().union(*levels)
+
+
+def _epoch_candidates(cands: list[_Candidate], stage: str) -> tuple[list[_Candidate], list[_Candidate]]:
+    # Inspect original leaf names, not flattened scope units: a parent
+    # directory or a --resume argument can describe the checkpoint instead.
+    matched, neutral = [], []
+    for setting, unit in cands:
+        phases = _stages(Path(setting.file).stem)
+        if setting.target:
+            phases |= _stages(Path(setting.target).name)
+        if phases == {stage}:
+            matched.append((setting, unit))
+        elif not phases:
+            neutral.append((setting, unit))
+    # A contradictory wrapper/target pair isn't neutral evidence.
+    return matched, neutral
+
+
 def _scope(claim: Claim, cands: list[_Candidate], units: dict[str, bool], owned: set[str],
            stop: set[str]) -> tuple[list[Setting], str | None]:
+    stages = _claim_stages(claim) if claim.key == "epochs" else set()
+    # Keep ordinary dataset scoping, but never score a phase by substring.
+    if stages:
+        stop = stop | _STAGE_WORDS
     allowed, used = _scope_units(claim, units, {u for _, u in cands}, stop)
+    if stages:
+        scoped = [(c, u) for c, u in cands if u in allowed]
+        if len(stages) > 1:
+            # A joint heading does not distinguish the runs.
+            return [c for c, _ in scoped], " > ".join(used) or None
+        matched, cands = _epoch_candidates(scoped, next(iter(stages)))
+        if matched or not cands:
+            labels = [p for p in _levels(claim) if p in used or _stages(p)]
+            return [c for c, _ in matched], " > ".join(labels)
     # Inline ablation runs can share the main experiment's section. Never
     # assign their training budget to a generic config, even if values agree.
     if claim.step_scope == "ablation":
