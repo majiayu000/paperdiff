@@ -484,6 +484,27 @@ MAKECELL_RE = re.compile(r"\\(?:makecell|shortstack)(?:\[[^\]]*\])?\{[^{}]*\}")
 MULTICOL_RE = re.compile(r"\\multicolumn\s*\{(\d+)\}")
 
 
+# A coefficient can vary the rate across depth without being a time
+# schedule. Accept a single value with an explicit factor/depth annotation;
+# don't infer a setting from nominal, disabled or ablation-only prose.
+_LAYER_FACTOR = r"(?:decay )?(?:factor|coefficient)"
+_LAYER_DEPTH = r"(?:(?:per|each) (?:layer|block)|(?:over|across|with|by|along) (?:network depth|depth|layers|blocks))"
+_LAYER_NOTE = (
+    rf"(?:{_LAYER_FACTOR}|layer[- ]wise(?: schedule)?|"
+    rf"(?:(?:geometric(?: decay)?|applied|decay|linear) )?{_LAYER_DEPTH})"
+)
+
+
+def _layer_decay_scalar(cell: str) -> bool:
+    nums = find_numbers(cell)
+    if len(nums) != 1:
+        return False
+    n = nums[0]
+    before, after = cell[:n.start].strip(), cell[n.end:].strip()
+    return (not before or bool(re.fullmatch(_LAYER_FACTOR + r"\s*[:=]?", before, re.I))) and (
+        not after or bool(re.fullmatch(rf"(?:{_LAYER_NOTE}|\({_LAYER_NOTE}\))", after, re.I)))
+
+
 def _is_number_cell(text: str) -> bool:
     nums = find_numbers(text)
     return len(nums) == 1 and nums[0].start == 0 and nums[0].end == len(text)
@@ -599,6 +620,8 @@ def _table_claims(rows_joined: _Joined, section: str) -> list[Claim]:
                         context = " | ".join(t for t in texts if t)
                     claims.append(Claim(key.name, vals[0], cell, ln.loc, ln.file, ln.line, section,
                                         context, "table", values=vals, column=col))
+                continue
+            if key.name == "layer_decay" and not _layer_decay_scalar(cell):
                 continue
             nums = find_numbers(cell)
             if not nums:
