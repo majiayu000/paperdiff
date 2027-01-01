@@ -266,9 +266,11 @@ def _python_settings(rel: str, src: str, roles: dict[str, str] | None = None,
                 for kw in node.keywords:
                     if kw.arg in OPTIMIZER_KWARGS:
                         add(kw.arg, _literal(kw.value), "code_literal", kw.value, key=OPTIMIZER_KWARGS[kw.arg])
-                    elif kw.arg == "betas" and isinstance(kw.value, (ast.Tuple, ast.List)):
-                        betas = _literal(kw.value)
-                        if isinstance(betas, (tuple, list)) and len(betas) == 2:
+                    elif kw.arg == "betas" and isinstance(kw.value, (ast.Tuple, ast.List)) and len(kw.value.elts) == 2:
+                        # Use the scalar expression evaluator on each element, preserving
+                        # exact citations and the all-static-pair requirement.
+                        betas = tuple(_literal(elt) for elt in kw.value.elts)
+                        if all(beta is not _NOT_LITERAL for beta in betas):
                             add("betas[0]", betas[0], "code_literal", kw.value.elts[0], key="adam_beta1")
                             add("betas[1]", betas[1], "code_literal", kw.value.elts[1], key="adam_beta2")
             elif fname in SEED_CALLS and node.args:
