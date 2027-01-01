@@ -75,3 +75,28 @@ def test_overridden_literal_does_not_block_config_conflict(tmp_path):
     status, finding, _ = check(tmp_path, "batch_size = 12\ngradient_accumulation_steps = 4",
                                512, extra=("config.yaml", "batch_size: 32"))
     assert (status, finding["category"], finding["effective"]) == (1, "conflict", [32])
+
+@pytest.mark.parametrize("rebind", [
+    "gradient_accumulation_steps = other = 1",
+    "other = gradient_accumulation_steps = 1",
+    "gradient_accumulation_steps, other = (1, 2)",
+    "[other, gradient_accumulation_steps] = [2, 1]",
+    "other, (gradient_accumulation_steps, extra) = (2, (1, 3))",
+    "*other, gradient_accumulation_steps = [2, 3, 1]",
+])
+def test_complex_target_rebinding_invalidates_accumulation(tmp_path, rebind):
+    status, finding, _ = check(tmp_path,
+        f"batch_size = 12\ngradient_accumulation_steps = 4\n{rebind}", 512)
+    assert (status, finding["category"]) == (1, "conflict")
+
+
+@pytest.mark.parametrize("binding", [
+    "other = x = 1",
+    "other, x = (1, 2)",
+    "settings.gradient_accumulation_steps, x = (1, 2)",
+    "values[gradient_accumulation_steps], x = (1, 2)",
+])
+def test_unrelated_complex_targets_do_not_invalidate_accumulation(tmp_path, binding):
+    status, finding, _ = check(tmp_path,
+        f"batch_size = 12\ngradient_accumulation_steps = 4\n{binding}", 512)
+    assert (status, finding["category"]) == (0, "ambiguous")

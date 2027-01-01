@@ -136,7 +136,15 @@ def _batch_context(body: list[ast.stmt]) -> dict[ast.expr, int]:
     batches = []
     steps = []
     for stmt in body:
-        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+        if isinstance(stmt, ast.Assign):
+            # Chained and unpacking targets can rebind the same name, even
+            # though their values are not interpreted as simple declarations.
+            if len(stmt.targets) != 1 or not isinstance(stmt.targets[0], ast.Name):
+                if any(isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)
+                       and part.id == "gradient_accumulation_steps"
+                       for target in stmt.targets for part in ast.walk(target)):
+                    return {}
+                continue
             target = stmt.targets[0]
         elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
             target = stmt.target
