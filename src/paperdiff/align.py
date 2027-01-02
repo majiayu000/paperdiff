@@ -257,6 +257,13 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
                                f"batch_size at {c.loc} may be a micro-batch: gradient_accumulation_steps "
                                f"exceeds one at {c.file}:{c.accumulation_line}. Check the effective batch "
                                "per optimizer update before comparing with the paper.")
+    if claim.key == "train_fraction":
+        for c in cands:
+            if c.priority == top_p and c.split_stage_line is not None:
+                return Finding("ambiguous", claim.key, claim, cands, [], scope,
+                               f"train_test_split at {c.loc} is linked to another split at "
+                               f"{c.file}:{c.split_stage_line}; these are local fractions, not an "
+                               "established overall training share.")
     in_top = any(equal(v, claim.value) for v in effective)
     multi = len(claim.values) > 1
 

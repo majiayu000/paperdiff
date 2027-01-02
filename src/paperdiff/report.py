@@ -139,6 +139,8 @@ def to_markdown(paper: Paper, repo: RepoSource, findings: list[Finding], generat
                     s.accumulation_line is not None and s.priority == f.candidates[0].priority for s in f.candidates
                 ):
                     out.append("- **Code** (highest precedence first; effective batch size unknown):")
+                elif f.key == "train_fraction" and f.category == "ambiguous" and not f.effective:
+                    out.append("- **Code** (highest precedence first; overall training fraction unknown):")
                 else:
                     out.append(f"- **Code** (highest precedence first; likely effective: "
                                f"{', '.join(fmt(v) for v in f.effective)}):")
