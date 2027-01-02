@@ -76,3 +76,52 @@ def test_linked_context_preserves_uncertainty(tmp_path, source):
     assert rc == 0
     assert finding["category"] == "ambiguous"
     assert finding["effective"] == []
+
+
+BODY = "\n".join(CHAIN.splitlines()[1:])
+FIRST, SECOND = BODY.splitlines()
+
+
+def _indented(text, spaces=4):
+    return "\n".join(" " * spaces + line for line in text.splitlines())
+
+
+@pytest.mark.parametrize("source", [
+    "if __name__ == '__main__':\n" + _indented(BODY),
+    "if enabled:\n" + _indented(BODY),
+    "if enabled:\n    pass\nelse:\n" + _indented(BODY),
+    "with context():\n" + _indented(BODY),
+    "for item in datasets:\n" + _indented(BODY),
+    "try:\n" + _indented(BODY) + "\nexcept ValueError:\n    pass",
+    "try:\n    pass\nexcept ValueError:\n" + _indented(BODY),
+    "try:\n    pass\nfinally:\n" + _indented(BODY),
+    "match mode:\n    case 'train':\n" + _indented(BODY, 8),
+    "def prepare():\n    if enabled:\n        with context():\n" + _indented(BODY, 12),
+])
+@pytest.mark.parametrize("ratio", ["81:19", "90:10"])
+def test_adjacent_calls_within_one_statement_list(tmp_path, source, ratio):
+    rc, finding = report(tmp_path, source, f"We use a {ratio} train/held-out split.")
+    assert rc == 0
+    assert finding["category"] == "ambiguous"
+    assert finding["effective"] == []
+    assert "overall training fraction unknown" in (tmp_path / "out/report.md").read_text()
+    assert len(finding["code"]) == 2
+    assert {c["value"] for c in finding["code"]} == {0.9}
+
+
+@pytest.mark.parametrize("source", [
+    "if enabled:\n" + _indented(FIRST) + "\nelse:\n" + _indented(SECOND),
+    "if enabled:\n" + _indented(FIRST) + "\nif enabled:\n" + _indented(SECOND),
+    "with context():\n" + _indented(FIRST) + "\n" + SECOND,
+    "try:\n" + _indented(FIRST) + "\nexcept ValueError:\n" + _indented(SECOND),
+    "match mode:\n    case 'train':\n" + _indented(FIRST, 8)
+    + "\n    case 'validate':\n" + _indented(SECOND, 8),
+    "if enabled:\n" + _indented(FIRST + "\ntrain = replacement\n" + SECOND),
+    "if enabled:\n" + _indented(BODY.replace("train, train_y, test_size", "other, other_y, test_size")),
+    "if enabled:\n" + _indented(FIRST + "\ndef other():\n" + _indented(SECOND)),
+])
+def test_separate_or_interrupted_statement_lists_are_not_linked(tmp_path, source):
+    rc, finding = report(tmp_path, source, "We use a 90:10 train/held-out split.")
+    assert rc == 0
+    assert finding["category"] == "match"
+    assert finding["effective"] == [0.9]

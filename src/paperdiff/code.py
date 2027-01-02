@@ -223,6 +223,7 @@ def _python_settings(rel: str, src: str, roles: dict[str, str] | None = None,
     out: list[Setting] = []
     accumulation: dict[ast.AST, int] = {}
     split_stages: dict[ast.expr, int] = {}
+    inspect_splits = "train_test_split" in src
 
     if parsers is not None and "/" not in rel and "argparse" in src:
         if parser := inspect_parser(tree, lines):
@@ -249,8 +250,8 @@ def _python_settings(rel: str, src: str, roles: dict[str, str] | None = None,
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             accumulation.update(_batch_context(node.body))
-            if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
-                split_stages.update(linked_holdouts(node.body))
+        if inspect_splits:
+            split_stages.update(linked_holdouts(node))
         if isinstance(node, ast.Call):
             fname = _call_name(node.func)
             if value_clips is not None and fname in {"clip_grad_value_", "clip_grad_value"}:

@@ -40,7 +40,7 @@ def _split(stmt: ast.stmt) -> _Split | None:
     return _Split(call, train, sizes[0])
 
 
-def linked_holdouts(body: list[ast.stmt]) -> dict[ast.expr, int]:
+def _linked_body(body: list[ast.stmt]) -> dict[ast.expr, int]:
     """Only adjacent assignments in one straight-line body, not aliases or branch flow."""
     linked: dict[ast.expr, int] = {}
     previous = None
@@ -54,4 +54,13 @@ def linked_holdouts(body: list[ast.stmt]) -> dict[ast.expr, int]:
                 linked[previous.size] = current.size.lineno
                 linked[current.size] = previous.size.lineno
         previous = current
+    return linked
+
+
+def linked_holdouts(node: ast.AST) -> dict[ast.expr, int]:
+    """Inspect each lexical statement list independently, never joining branches."""
+    linked: dict[ast.expr, int] = {}
+    for _, value in ast.iter_fields(node):
+        if isinstance(value, list) and value and isinstance(value[0], ast.stmt):
+            linked.update(_linked_body(value))
     return linked
