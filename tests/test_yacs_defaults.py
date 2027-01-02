@@ -215,3 +215,55 @@ def test_mixed_default_sources_keep_order_independent_status_and_note(tmp_path, 
     assert "declared YACS default" in result["note"] and "runtime" in result["note"]
     if expected == "ambiguous":
         assert "function-signature" in result["note"]
+
+@pytest.mark.parametrize("call", [
+    "clip_grad_value_(params, cfg.TRAIN.CLIP_GRAD)",
+    "torch.nn.utils.clip_grad_value_(params, clip_value=cfg.TRAIN.CLIP_GRAD)",
+])
+def test_imported_config_alias_contradicts_exact_declared_root(tmp_path, call):
+    (tmp_path / "train.py").write_text("from config import _C as cfg\n" + call)
+    assert grad(tmp_path, HEADER + TARGET) == []
+
+
+@pytest.mark.parametrize("alias", ["config", "other"])
+def test_unrelated_explicit_import_is_not_a_basename_match(tmp_path, alias):
+    (tmp_path / "train.py").write_text(
+        "from config import _C as cfg\nclip_grad_norm_(params, cfg.TRAIN.CLIP_GRAD)")
+    (tmp_path / "aux.py").write_text(
+        f"from other_config import config as {alias}\nclip_grad_value_(params, {alias}.TRAIN.CLIP_GRAD)")
+    (tmp_path / "other_config.py").write_text((HEADER + TARGET).replace("_C", "config"))
+    rows = grad(tmp_path, HEADER + TARGET)
+    assert [(r.file, r.name, r.value) for r in rows] == [("config.py", "_C.TRAIN.CLIP_GRAD", 5.0)]
+
+
+@pytest.mark.parametrize("binding", [
+    "from config import wrong as config\n",
+    "from unrelated.config import _C as config\n",
+    "import other_config as config\n",
+    "from config import _C as config\nconfig = other\n",
+    "from config import _C as config\nfrom other_config import _C as config\n",
+    "if enabled:\n    from config import _C as config\n",
+])
+def test_explicit_unproven_binding_never_guesses_basename(tmp_path, binding):
+    (tmp_path / "train.py").write_text(binding + "clip_grad_value_(params, config.TRAIN.CLIP_GRAD)")
+    assert len(grad(tmp_path, HEADER + TARGET)) == 1
+
+
+def test_shadowed_import_in_function_is_not_attributed_to_module(tmp_path):
+    (tmp_path / "train.py").write_text(
+        "from config import _C as config\ndef f(config):\n    clip_grad_value_(params, config.TRAIN.CLIP_GRAD)\n")
+    assert len(grad(tmp_path, HEADER + TARGET)) == 1
+
+
+def test_imported_alias_norm_control_retains_declaration(tmp_path):
+    (tmp_path / "train.py").write_text(
+        "from config import _C as cfg\nclip_grad_norm_(params, cfg.TRAIN.CLIP_GRAD)")
+    assert len(grad(tmp_path, HEADER + TARGET)) == 1
+
+@pytest.mark.parametrize("statement, root", [
+    ("from config import _C", "_C"),
+    ("from .config import _C as cfg", "cfg"),
+])
+def test_unaliased_and_relative_local_imports(statement, root, tmp_path):
+    (tmp_path / "train.py").write_text(statement + f"\nclip_grad_value_(params, {root}.TRAIN.CLIP_GRAD)")
+    assert grad(tmp_path, HEADER + TARGET) == []

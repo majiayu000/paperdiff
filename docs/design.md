@@ -85,7 +85,7 @@ pypdf 逐页取文本，按行跑同一套短语 + 数值规则，出处记成 `
 | argparse `add_argument('--lr', default=...)` | `ast` 找 `add_argument` 调用，取第一个 `--` 选项名和 `default` 字面量 | `argparse_default` |
 | absl / tf flags `flags.DEFINE_float('learning_rate', 5e-5, ...)` | `ast` 找 `DEFINE_*` 调用 | `flag_default` |
 | 函数签名默认值 `def train(lr=1e-3)`、dataclass 字段 `lr: float = 1e-3` | `ast`，只收名字能映射到规范键的 | `code_default` |
-| YACS `CfgNode()` 声明树中的 `TRAIN.CLIP_GRAD` 数值字面量 | 只接受可证明的模块级有限正数配置默认值且上一行是独立的 `# Clip gradient norm` 注释；不接受冲突的裁剪模式、同文件根名或匹配同目录配置文件名的直接逐元素裁剪调用；不执行代码，不推断运行时合并 | `yacs_default` |
+| YACS `CfgNode()` 声明树中的 `TRAIN.CLIP_GRAD` 数值字面量 | 只接受可证明的模块级有限正数配置默认值且上一行是独立的 `# Clip gradient norm` 注释；不接受冲突的裁剪模式、通过同目录静态导入绑定、无显式导入时同文件根名或配置文件名关联的直接逐元素裁剪调用；不执行代码，不推断运行时合并 | `yacs_default` |
 | 直接调用 `torch.optim.Adam(params, lr=1e-3)`、`torch.manual_seed(42)`、`random.seed(0)`、`np.random.seed(0)` | `ast`，关键字参数或第一个位置参数 | `code_literal` |
 | YAML（含 hydra 的 `conf/`、`config/`） | PyYAML 带行号展开为点号路径，如 `optimizer.lr`，取最后一段映射规范键 | `config` |
 | JSON 配置 | 同上，行号用文本搜索回填 | `config` |

@@ -141,6 +141,47 @@ def value_clip_roots(call: ast.Call) -> set[str]:
             and path[1:] == ("TRAIN", "CLIP_GRAD")}
 
 
+def value_clip_imports(tree: ast.Module) -> tuple[dict[str, tuple[str, str, int] | None], bool]:
+    """Prove only a unique, unshadowed module-level from-import of a local name.
+
+    An explicit but unproven binding blocks the older filename heuristic.
+    No module resolution, attribute chains, dynamic imports or scope execution.
+    """
+    direct = {id(node) for node in tree.body}
+    imports: dict[str, tuple[str, str, int] | None] = {}
+    rebound: set[str] = set()
+    wildcard = False
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for item in node.names:
+                if item.name == "*":
+                    wildcard = True
+                    continue
+                name = item.asname or item.name.split(".")[0]
+                if (name in imports or id(node) not in direct
+                        or not isinstance(node, ast.ImportFrom)
+                        or node.level not in (0, 1) or not node.module
+                        or not node.module.isidentifier()):
+                    imports[name] = None
+                else:
+                    imports[name] = (node.module, item.name, node.lineno)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            rebound.add(node.id)
+        elif isinstance(node, ast.arg):
+            rebound.add(node.arg)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            rebound.add(node.name)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            rebound.update(node.names)
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
+            rebound.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            rebound.add(node.rest)
+    for name in rebound.intersection(imports):
+        imports[name] = None
+    return imports, wildcard
+
+
 def grad_clip_default(tree: ast.Module, source: str) -> tuple[str, ast.expr, float] | None:
     """Return only a unique TRAIN.CLIP_GRAD literal on a proven CfgNode tree.
 
