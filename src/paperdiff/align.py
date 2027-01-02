@@ -263,11 +263,15 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
     if claim.key == "batch_size" and (warning := _gpu_batch_warning(claim, cands)):
         return Finding("ambiguous", claim.key, claim, cands, effective, scope, warning)
 
+    top_sources = {c.source for c in cands if c.priority == top_p}
+    yacs_note = ("comparison uses a declared YACS default; runtime configuration merges are not resolved"
+                 if "yacs_default" in top_sources else "")
+    top_source = ", ".join(sorted(top_sources)) if yacs_note else cands[0].source
     if in_top and not multi and len(effective) == 1:
-        return Finding("match", claim.key, claim, cands, effective, scope)
+        return Finding("match", claim.key, claim, cands, effective, scope, yacs_note)
     if in_top and not multi:
         return Finding("ambiguous", claim.key, claim, cands, effective, scope,
-                       f"{len(effective)} different values at the same precedence ({cands[0].source}); "
+                       f"{len(effective)} different values at the same precedence ({top_source}); "
                        "one matches, and the tool cannot tell which one this experiment used")
     if in_top and multi:
         return Finding("ambiguous", claim.key, claim, cands, effective, scope,
@@ -277,7 +281,7 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
     lower = next((c for c in cands if equal(c.value, claim.value)), None)
     if lower is not None:
         return Finding("ambiguous", claim.key, claim, cands, effective, scope,
-                       f"paper value appears only as a {lower.source} ({lower.loc}), which a {cands[0].source} "
+                       f"paper value appears only as a {lower.source} ({lower.loc}), which a {top_source} "
                        f"(precedence {top_p}) likely overrides")
     if multi and any(equal(v, e) for v in claim.values for e in effective):
         return Finding("ambiguous", claim.key, claim, cands, effective, scope,
@@ -286,6 +290,9 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
         return Finding("ambiguous", claim.key, claim, cands, effective, scope,
                        f"the code sets {len(effective)} different values at the same precedence and none equals "
                        "the paper; the tool cannot tell which one this experiment used")
+    if yacs_note and "code_default" in top_sources:
+        return Finding("ambiguous", claim.key, claim, cands, effective, scope,
+                       "a function-signature default shares precedence with a YACS default; " + yacs_note)
     if cands[0].source == "code_default":
         return Finding("ambiguous", claim.key, claim, cands, effective, scope,
                        "the only value found is a function-signature default, which callers often override")
@@ -293,7 +300,7 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
         return Finding("ambiguous", claim.key, claim, cands, effective, scope,
                        "no section or table title points at a specific file, so the code compared here may "
                        "belong to a different experiment")
-    return Finding("conflict", claim.key, claim, cands, effective, scope)
+    return Finding("conflict", claim.key, claim, cands, effective, scope, yacs_note)
 
 
 CORE_GROUPS = [("learning_rate",), ("min_learning_rate",), ("batch_size",), ("epochs", "train_steps"), ("seed",), ("optimizer",)]
