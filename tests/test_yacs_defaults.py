@@ -3,7 +3,7 @@ import pytest
 from paperdiff.code import extract_repo
 
 HEADER = "from yacs.config import CfgNode as CN\n_C = CN()\n_C.TRAIN = CN()\n"
-TARGET = "_C.TRAIN.CLIP_GRAD = 5.0\n"
+TARGET = "# Clip gradient norm\n_C.TRAIN.CLIP_GRAD = 5.0\n"
 
 
 def grad(tmp_path, code):
@@ -20,7 +20,7 @@ def get_config(args):
 """
     rows = grad(tmp_path, code)
     assert [(r.name, r.value, r.source, r.line, r.loc) for r in rows] == [
-        ("_C.TRAIN.CLIP_GRAD", 5.0, "yacs_default", 5, "config.py:5")
+        ("_C.TRAIN.CLIP_GRAD", 5.0, "yacs_default", 6, "config.py:6")
     ]
 
 
@@ -117,7 +117,7 @@ def test_generic_predeclaration_version_probe_and_dormant_attribute_lookup(tmp_p
     code = ("import library as lib\nfrom yacs.config import CfgNode as Config\n"
             "MAJOR = int(lib.__version__.split('.')[0])\n"
             "defaults = Config()\ndefaults.TRAIN = Config()\n"
-            "defaults.TRAIN.CLIP_GRAD = 5.0\n"
+            "# Clip gradient norm\ndefaults.TRAIN.CLIP_GRAD = 5.0\n"
             "def update(config, options):\n"
             "    def check(name):\n"
             "        return eval(f'options.{name}')\n"
@@ -150,3 +150,68 @@ def test_unknown_or_shadowed_version_probe_not_proven(tmp_path, prefix):
 ])
 def test_unknown_dynamic_helper_and_overrides_not_proven(tmp_path, helper):
     assert grad(tmp_path, HEADER + TARGET + helper) == []
+
+@pytest.mark.parametrize("comment", [
+    "", "# Clip gradient", "# Clip gradient value", "# Do NOT clip gradient norm",
+    "# no clip gradient norm", "# Clip gradient norm? unknown",
+    "# Clip gradient norm\nflag = True; ",
+    "def helper():\n    pass\n    # Clip gradient norm",
+    "note = \"\"\"text\n# Clip gradient norm\n\"\"\"; ",
+])
+def test_threshold_without_real_explicit_norm_declaration_is_not_compared(tmp_path, comment):
+    text = HEADER + (comment + "\n" if comment and not comment.endswith("; ") else comment)
+    text += "_C.TRAIN.CLIP_GRAD = 5.0\n"
+    assert grad(tmp_path, text) == []
+
+
+@pytest.mark.parametrize("mode", ["value", "unknown", True, 1, None])
+def test_mode_conflicting_with_norm_comment_is_not_compared(tmp_path, mode):
+    assert grad(tmp_path, HEADER + TARGET + f"_C.TRAIN.CLIP_GRAD_MODE = {mode!r}\n") == []
+
+
+def test_explicit_norm_mode_keeps_declared_norm(tmp_path):
+    assert len(grad(tmp_path, HEADER + TARGET + "_C.TRAIN.CLIP_GRAD_MODE = 'norm'\n")) == 1
+
+
+@pytest.mark.parametrize("call", [
+    "torch.nn.utils.clip_grad_value_(model.parameters(), config.TRAIN.CLIP_GRAD)",
+    "clip_grad_value_(model.parameters(), clip_value=config.TRAIN.CLIP_GRAD)",
+])
+def test_sibling_value_clipping_contradicts_norm_declaration(tmp_path, call):
+    (tmp_path / "train.py").write_text(call)
+    assert grad(tmp_path, HEADER + TARGET) == []
+
+
+def test_value_clipping_does_not_filter_unrelated_configuration(tmp_path):
+    (tmp_path / "train.py").write_text("clip_grad_value_(params, other.TRAIN.CLIP_GRAD)")
+    elsewhere = tmp_path / "other_experiment"
+    elsewhere.mkdir()
+    (elsewhere / "train.py").write_text("clip_grad_value_(params, config.TRAIN.CLIP_GRAD)")
+    assert len(grad(tmp_path, HEADER + TARGET + "def other_helper():\n    clip_grad_value_(params, other.TRAIN.CLIP_GRAD)\n")) == 1
+
+
+@pytest.mark.parametrize("paper_value, expected", [(1, "ambiguous"), (5, "match")])
+@pytest.mark.parametrize("function_first", [True, False])
+def test_mixed_default_sources_keep_order_independent_status_and_note(tmp_path, paper_value, expected, function_first):
+    import json
+    from paperdiff.cli import main
+
+    paper = tmp_path / "paper"
+    paper.mkdir()
+    (paper / "main.tex").write_text(
+        "\\documentclass{article}\n\\begin{document}\n\\section{Training}\n"
+        f"Gradient clipping with a max norm of {paper_value} is used.\n" "\\end{document}\n"
+    )
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ("z.py" if function_first else "a.py")).write_text(HEADER + TARGET)
+    (repo / ("a.py" if function_first else "z.py")).write_text("def train(grad_clip=5):\n    pass\n")
+    out = tmp_path / "out"
+    rc = main(["check", str(paper), str(repo), "-o", str(out), "--fail-on", "conflict"])
+    assert rc == 0
+    result, = [f for f in json.loads((out / "report.json").read_text())["findings"] if f["key"] == "grad_clip"]
+    assert result["category"] == expected
+    assert result["effective"] == [5.0]
+    assert "declared YACS default" in result["note"] and "runtime" in result["note"]
+    if expected == "ambiguous":
+        assert "function-signature" in result["note"]

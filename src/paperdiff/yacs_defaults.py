@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import ast
+import io
 import math
+import tokenize
 
 
 def _path(node: ast.AST) -> tuple[str, ...]:
@@ -117,12 +119,35 @@ def _safe_helper(node: ast.FunctionDef, root: str, alias: str, names: set[str]) 
     return True
 
 
-def grad_clip_default(tree: ast.Module) -> tuple[str, ast.expr, float] | None:
+def _norm_comment(source: str, line: int) -> bool:
+    # Exact, adjacent standalone comment token: not arbitrary prose, strings,
+    # a generic clipping threshold, a negation, or a distant unrelated note.
+    try:
+        return any(
+            token.type == tokenize.COMMENT and token.start == (line - 1, 0)
+            and token.line.strip().casefold() == "# clip gradient norm"
+            for token in tokenize.generate_tokens(io.StringIO(source).readline)
+        )
+    except (tokenize.TokenError, IndentationError):
+        return False
+
+
+def value_clip_roots(call: ast.Call) -> set[str]:
+    """Direct, statically named elementwise clipping of a TRAIN.CLIP_GRAD path."""
+    if _path(call.func)[-1:] not in (("clip_grad_value_",), ("clip_grad_value",)):
+        return set()
+    limits = [*call.args[1:2], *(kw.value for kw in call.keywords if kw.arg == "clip_value")]
+    return {path[0] for limit in limits if len(path := _path(limit)) == 3
+            and path[1:] == ("TRAIN", "CLIP_GRAD")}
+
+
+def grad_clip_default(tree: ast.Module, source: str) -> tuple[str, ast.expr, float] | None:
     """Return only a unique TRAIN.CLIP_GRAD literal on a proven CfgNode tree.
 
     Fail closed for unsupported module statements, rebindings, aliases and
     duplicate assignments. This deliberately does not evaluate Python or
     resolve external YAML, command-line or run-time configuration merges.
+    The adjacent declaration must explicitly identify a gradient norm.
     """
     imports = [
         node for node in tree.body
@@ -186,7 +211,12 @@ def grad_clip_default(tree: ast.Module) -> tuple[str, ast.expr, float] | None:
                 nodes.add(path)
             elif not _literal_data(value):
                 return None
+            if path[1:] == ("TRAIN", "CLIP_GRAD_MODE"):
+                if not isinstance(value, ast.Constant) or value.value != "norm":
+                    return None
             if path[1:] == ("TRAIN", "CLIP_GRAD"):
+                if stmt.col_offset != 0 or not _norm_comment(source, stmt.lineno):
+                    return None
                 try:
                     literal = ast.literal_eval(value)
                     if type(literal) not in (int, float) or literal <= 0 or not math.isfinite(literal):

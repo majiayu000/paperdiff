@@ -20,7 +20,7 @@ import yaml
 from .base_rate import Declaration, inspect_parser
 from .keys import code_leaf, key_for_code_name
 from .values import parse_scalar
-from .yacs_defaults import grad_clip_default
+from .yacs_defaults import grad_clip_default, value_clip_roots
 
 # Higher wins when guessing which value is in effect (docs/design.md §4).
 PRIORITY = {"command": 4, "config": 3, "argparse_default": 2, "flag_default": 2, "code_default": 1, "code_literal": 1, "yacs_default": 1}
@@ -205,7 +205,8 @@ def _batch_role(tree: ast.Module) -> str | None:
 
 
 def _python_settings(rel: str, src: str, roles: dict[str, str] | None = None,
-                     parsers: dict[str, Declaration | str] | None = None) -> list[Setting]:
+                     parsers: dict[str, Declaration | str] | None = None,
+                     value_clips: set[tuple[str, str]] | None = None) -> list[Setting]:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)  # warnings about the target repo's code, not ours
@@ -245,6 +246,8 @@ def _python_settings(rel: str, src: str, roles: dict[str, str] | None = None,
             accumulation.update(_batch_context(node.body))
         if isinstance(node, ast.Call):
             fname = _call_name(node.func)
+            if value_clips is not None and fname in {"clip_grad_value_", "clip_grad_value"}:
+                value_clips.update((rel, root) for root in value_clip_roots(node))
             if fname == "add_argument":
                 opts = [a.value for a in node.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
                 longs = [o for o in opts if o.startswith("--")] or opts
@@ -290,7 +293,7 @@ def _python_settings(rel: str, src: str, roles: dict[str, str] | None = None,
                     add(a.arg, _literal(d), "code_default", d)
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
             add(node.target.id, _literal(node.value), "code_default", node.value)
-    if declaration := grad_clip_default(tree):
+    if declaration := grad_clip_default(tree, src):
         name, node, value = declaration
         add(name, value, "yacs_default", node, key="grad_clip")
     # Plain `name = value` only at module or class level: inside functions these are mostly counters.
@@ -530,6 +533,7 @@ def extract_repo(root: Path, excludes: list[str] | None = None) -> list[Setting]
     parsers: dict[str, Declaration | str] = {}
     base_commands: list[Setting] = []
     overrides: list[Setting] = []
+    value_clips: set[tuple[str, str]] = set()
     for path in sorted(_repo_files(root)):
         if not path.is_file() or path.is_symlink():
             continue
@@ -555,13 +559,21 @@ def extract_repo(root: Path, excludes: list[str] | None = None) -> list[Setting]
             src = path.read_text(errors="replace")
         r = str(rel)
         if suffix == ".py":
-            settings.extend(_python_settings(r, src, roles, parsers))
+            settings.extend(_python_settings(r, src, roles, parsers, value_clips))
         elif suffix in (".yaml", ".yml"):
             settings.extend(_yaml_settings(r, src))
         elif suffix == ".json":
             settings.extend(_json_settings(r, src))
         else:
             settings.extend(_command_settings(r, src, base_commands, overrides))
+
+    # A direct elementwise clip contradicts a declared norm. Only associate
+    # a value clip with the same declared root in a file or a sibling
+    # matching its config root name (config.TRAIN.CLIP_GRAD and config.py).
+    # Unrelated configurations and directories are left alone.
+    contradicted = {str(Path(rel).with_name(f"{name}.py")) for rel, name in value_clips}
+    settings = [s for s in settings if s.source != "yacs_default" or
+                (s.file not in contradicted and (s.file, s.name.partition(".")[0]) not in value_clips)]
 
     # Resolve after the walk: README often sorts before its launch target.
     seen_defaults = set()
