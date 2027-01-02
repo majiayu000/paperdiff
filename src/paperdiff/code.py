@@ -20,9 +20,10 @@ import yaml
 from .base_rate import Declaration, inspect_parser
 from .keys import code_leaf, key_for_code_name
 from .values import parse_scalar
+from .yacs_defaults import grad_clip_default
 
 # Higher wins when guessing which value is in effect (docs/design.md §4).
-PRIORITY = {"command": 4, "config": 3, "argparse_default": 2, "flag_default": 2, "code_default": 1, "code_literal": 1}
+PRIORITY = {"command": 4, "config": 3, "argparse_default": 2, "flag_default": 2, "code_default": 1, "code_literal": 1, "yacs_default": 1}
 
 SKIP_DIRS = {".git", "node_modules", "venv", ".venv", "env", "site-packages", "__pycache__", "build", "dist",
              "third_party", "tests", "test", ".github", ".tox", ".mypy_cache"}
@@ -289,6 +290,9 @@ def _python_settings(rel: str, src: str, roles: dict[str, str] | None = None,
                     add(a.arg, _literal(d), "code_default", d)
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
             add(node.target.id, _literal(node.value), "code_default", node.value)
+    if declaration := grad_clip_default(tree):
+        name, node, value = declaration
+        add(name, value, "yacs_default", node, key="grad_clip")
     # Plain `name = value` only at module or class level: inside functions these are mostly counters.
     for scope in [tree, *(n for n in tree.body if isinstance(n, ast.ClassDef))]:
         for node in scope.body:

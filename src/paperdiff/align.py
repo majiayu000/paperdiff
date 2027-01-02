@@ -263,8 +263,10 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
     if claim.key == "batch_size" and (warning := _gpu_batch_warning(claim, cands)):
         return Finding("ambiguous", claim.key, claim, cands, effective, scope, warning)
 
+    yacs_note = ("comparison uses a declared YACS default; runtime configuration merges are not resolved"
+                 if cands[0].source == "yacs_default" else "")
     if in_top and not multi and len(effective) == 1:
-        return Finding("match", claim.key, claim, cands, effective, scope)
+        return Finding("match", claim.key, claim, cands, effective, scope, yacs_note)
     if in_top and not multi:
         return Finding("ambiguous", claim.key, claim, cands, effective, scope,
                        f"{len(effective)} different values at the same precedence ({cands[0].source}); "
@@ -293,7 +295,7 @@ def _classify(claim: Claim, pairs: list[_Candidate], units: dict[str, bool], own
         return Finding("ambiguous", claim.key, claim, cands, effective, scope,
                        "no section or table title points at a specific file, so the code compared here may "
                        "belong to a different experiment")
-    return Finding("conflict", claim.key, claim, cands, effective, scope)
+    return Finding("conflict", claim.key, claim, cands, effective, scope, yacs_note)
 
 
 CORE_GROUPS = [("learning_rate",), ("min_learning_rate",), ("batch_size",), ("epochs", "train_steps"), ("seed",), ("optimizer",)]

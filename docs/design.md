@@ -85,12 +85,13 @@ pypdf 逐页取文本，按行跑同一套短语 + 数值规则，出处记成 `
 | argparse `add_argument('--lr', default=...)` | `ast` 找 `add_argument` 调用，取第一个 `--` 选项名和 `default` 字面量 | `argparse_default` |
 | absl / tf flags `flags.DEFINE_float('learning_rate', 5e-5, ...)` | `ast` 找 `DEFINE_*` 调用 | `flag_default` |
 | 函数签名默认值 `def train(lr=1e-3)`、dataclass 字段 `lr: float = 1e-3` | `ast`，只收名字能映射到规范键的 | `code_default` |
+| YACS `CfgNode()` 声明树中的 `TRAIN.CLIP_GRAD` 数值字面量 | 只接受可证明的模块级有限正数配置默认值；不执行代码，不推断运行时合并 | `yacs_default` |
 | 直接调用 `torch.optim.Adam(params, lr=1e-3)`、`torch.manual_seed(42)`、`random.seed(0)`、`np.random.seed(0)` | `ast`，关键字参数或第一个位置参数 | `code_literal` |
 | YAML（含 hydra 的 `conf/`、`config/`） | PyYAML 带行号展开为点号路径，如 `optimizer.lr`，取最后一段映射规范键 | `config` |
 | JSON 配置 | 同上，行号用文本搜索回填 | `config` |
 | README 里的代码块、`*.sh` 脚本中的命令 | 解析 `--flag value`、`--flag=value`、hydra 的 `key=value` | `command` |
 
-**生效值优先级**：`command` > `config` > `argparse_default` / `flag_default` > `code_default` / `code_literal`。这是对常见写法的近似：README 命令覆盖 argparse 默认值，hydra 配置覆盖代码默认值。工具不去模拟真正的运行时合并（那需要执行代码），而是把所有候选值都列出来，并标出"按优先级推测生效的那一个"。
+**生效值优先级**：`command` > `config` > `argparse_default` / `flag_default` > `code_default` / `code_literal` / `yacs_default`。这是对常见写法的近似：README 命令覆盖 argparse 默认值，hydra 配置覆盖代码默认值。工具不去模拟真正的运行时合并（那需要执行代码），而是把所有候选值都列出来，并标出"按优先级推测生效的那一个"。
 
 跳过目录：`.git`、`node_modules`、`venv`、`.venv`、`site-packages`、`third_party`、`tests`。
 
