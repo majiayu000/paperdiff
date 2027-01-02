@@ -19,6 +19,7 @@ import yaml
 
 from .base_rate import Declaration, inspect_parser
 from .keys import code_leaf, key_for_code_name
+from .split_stages import linked_holdouts
 from .values import parse_scalar
 from .yacs_defaults import grad_clip_default, value_clip_imports, value_clip_roots
 
@@ -55,6 +56,7 @@ class Setting:
     batch_role: str | None = None  # internal evidence, not an assertion that a run occurred
 
     absolute_override: bool = False  # only when a mixed command has a proven parser
+    split_stage_line: int | None = None  # linked local holdout, not a global fraction
 
     @property
     def loc(self) -> str:
@@ -220,6 +222,7 @@ def _python_settings(rel: str, src: str, roles: dict[str, str] | None = None,
     lines = src.splitlines()
     out: list[Setting] = []
     accumulation: dict[ast.AST, int] = {}
+    split_stages: dict[ast.expr, int] = {}
 
     if parsers is not None and "/" not in rel and "argparse" in src:
         if parser := inspect_parser(tree, lines):
@@ -239,12 +242,15 @@ def _python_settings(rel: str, src: str, roles: dict[str, str] | None = None,
                 return
         ln = getattr(node, "lineno", 1)
         out.append(Setting(key, name, v, source, rel, ln, lines[ln - 1].strip()[:200] if ln <= len(lines) else "",
-                           accumulation_line=accumulation.get(node)))
+                           accumulation_line=accumulation.get(node),
+                           split_stage_line=split_stages.get(node)))
 
     clip_refs: set[tuple[str, int]] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             accumulation.update(_batch_context(node.body))
+            if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)):
+                split_stages.update(linked_holdouts(node.body))
         if isinstance(node, ast.Call):
             fname = _call_name(node.func)
             if value_clips is not None and fname in {"clip_grad_value_", "clip_grad_value"}:
